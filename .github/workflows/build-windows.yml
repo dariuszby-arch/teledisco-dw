@@ -23,7 +23,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 45
     env:
-      RCLONE_VERSION: '1.76.1'
+      DW_RCLONE_RELEASE: '1.76.1'
       WINFSP_TAG: 'v2.2'
     steps:
       - name: Pobranie źródeł
@@ -40,8 +40,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force vendor | Out-Null
-          $rcloneArchive = "rclone-v${env:RCLONE_VERSION}-windows-amd64.zip"
-          $rcloneBase = "https://downloads.rclone.org/v${env:RCLONE_VERSION}"
+          $rcloneArchive = "rclone-v${env:DW_RCLONE_RELEASE}-windows-amd64.zip"
+          $rcloneBase = "https://downloads.rclone.org/v${env:DW_RCLONE_RELEASE}"
           $archive = Join-Path $env:RUNNER_TEMP $rcloneArchive
           $sums = Join-Path $env:RUNNER_TEMP 'rclone-SHA256SUMS'
           Invoke-WebRequest "$rcloneBase/$rcloneArchive" -OutFile $archive
