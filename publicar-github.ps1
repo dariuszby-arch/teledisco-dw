@@ -33,7 +33,7 @@ if ($LASTEXITCODE -ne 0) { git commit -q -m "Xerife TeleDisco $Versao" -m "Envio
 $desc = "Transforme o Telegram em um HD ilimitado no Windows: unidade no Explorador, login por QR Code, pastas que viram canais privados, sincronização e vários PCs. Grátis e em português. Criado por Xerife Tech."
 $existe = gh repo view "$login/$Repo" --json name 2>$null
 if (-not $existe) {
-    gh repo create "$login/$Repo" --public --source . --remote origin --description $desc --homepage "https://www.youtube.com/@xerifetech"
+    gh repo create "$login/$Repo" --public --source . --remote origin --description $desc
 } elseif (-not (git remote 2>$null | Select-String origin)) {
     git remote add origin "https://github.com/$login/$Repo.git"
 }
@@ -75,7 +75,7 @@ Windows 10 e 11 (64 bits). Login por **QR Code** ou telefone, e o login fica sal
 
 Se o Windows mostrar "O Windows protegeu o computador", clique em **Mais informações › Executar assim mesmo** (o programa não tem assinatura digital paga).
 
-Criado por **Xerife Tech** · https://www.youtube.com/@xerifetech
+Criado por **Xerife Tech**
 "@
 $tag = "v$Versao"
 gh release view $tag --repo "$login/$Repo" 2>$null | Out-Null

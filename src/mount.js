@@ -81,9 +81,9 @@ class Mounter {
 
   async mount({ letter, port, token, label, cacheSizeGB, comCache }) {
     letter = String(letter || 'T').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 1) || 'T';
-    if (await driveExists(letter)) throw new Error(`A letra ${letter}: já está em uso. Escolha outra.`);
+    if (await driveExists(letter)) throw new Error(`Litera ${letter}: jest już zajęta. Wybierz inną.`);
     if (this.hasRclone() && winfspInstalled()) return this._mountRclone({ letter, port, token, label, cacheSizeGB, comCache });
-    if (!winfspInstalled()) this.log('WinFsp não encontrado — usando modo nativo do Windows (limite de 50 MB por arquivo).');
+    if (!winfspInstalled()) this.log('Nie znaleziono WinFsp — tryb natywny Windows (limit 50 MB na plik).');
     return this._mountNetUse({ letter, port });
   }
 
@@ -113,7 +113,7 @@ class Mounter {
       '--no-checksum',
       `--config=${this._emptyConf()}`,
     ];
-    this.log('Montando com rclone em', `${letter}:`, comCache ? '(com cache no disco)' : '(envio direto, sem cache no disco)');
+    this.log('Montowanie przez rclone na', `${letter}:`, comCache ? '(z pamięcią podręczną na dysku)' : '(przesyłanie bezpośrednie, bez pamięci podręcznej)');
     const proc = spawn(this.rclonePath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     this.proc = proc;
     let lastErr = '';
@@ -123,14 +123,14 @@ class Mounter {
     proc.stdout.on('data', onData);
     proc.stderr.on('data', onData);
     let exited = false;
-    proc.on('exit', (code) => { exited = true; this.log('rclone saiu com código', code); if (this.proc === proc) { this.proc = null; this.mode = null; this.letter = null; if (this.onUnexpectedExit) this.onUnexpectedExit(code); } });
+    proc.on('exit', (code) => { exited = true; this.log('rclone zakończył działanie z kodem', code); if (this.proc === proc) { this.proc = null; this.mode = null; this.letter = null; if (this.onUnexpectedExit) this.onUnexpectedExit(code); } });
     for (let i = 0; i < 60; i++) {
-      if (exited) throw new Error('rclone não conseguiu montar: ' + lastErr);
+      if (exited) throw new Error('rclone nie zdołał zamontować dysku: ' + lastErr);
       if (await driveExists(letter)) { this.mode = 'rclone'; this.letter = letter; return { mode: 'rclone', letter }; }
       await sleep(500);
     }
     this.unmount();
-    throw new Error('Tempo esgotado esperando a unidade aparecer. ' + lastErr);
+    throw new Error('Przekroczono czas oczekiwania na zamontowanie dysku. ' + lastErr);
   }
 
   _run(cmd, args) {
@@ -140,7 +140,7 @@ class Mounter {
   async _mountNetUse({ letter, port }) {
     await this._run('sc', ['start', 'WebClient']);
     const r = await this._run('net', ['use', `${letter}:`, `http://127.0.0.1:${port}/`, '/persistent:no']);
-    if (!r.ok) throw new Error('Falha no modo nativo (net use): ' + r.out.trim() + '\nInstale o WinFsp (winfsp.dev) para o modo completo.');
+    if (!r.ok) throw new Error('Błąd trybu natywnego (net use): ' + r.out.trim() + '\nZainstaluj WinFsp, aby korzystać z pełnego trybu.');
     this.mode = 'netuse'; this.letter = letter;
     return { mode: 'netuse', letter };
   }

@@ -1,3 +1,5 @@
+> **TeleDisco DW1 PL — nieoficjalna wersja testowa.** Polska lokalizacja i usunięcie odnośników promocyjnych z aplikacji na podstawie Xerife TeleDisco 0.10.0, autor: Xerife Tech. Zachowano oryginalną licencję i dokumentację poniżej. Nie jest to oficjalne wydanie autora.
+
 <p align="center">
   <img src="assets/icon.png" width="128" alt="Logo do Xerife TeleDisco">
 </p>

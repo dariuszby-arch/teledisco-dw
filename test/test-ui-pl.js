@@ -1,0 +1,24 @@
+'use strict';
+// Regression checks for the Polish interface and removal of promotional links.
+const { readFileSync } = require('fs');
+const { join } = require('path');
+const assert = require('assert');
+const read = p => readFileSync(join(__dirname, '..', p), 'utf8');
+const html = read('renderer/index.html');
+const ui = read('renderer/app.js');
+const main = read('main.js');
+const preload = read('preload.js');
+assert.match(html, /<html lang="pl">/);
+const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
+for (const [, id] of ui.matchAll(/\$\('([^']+)'\)/g)) assert(ids.has(id), 'Missing UI element: ' + id);
+for (const source of [html, ui, main, preload]) {
+  assert.doesNotMatch(source, /youtube\.com|youtu\.be|t\.me\/xerifetech|abrirLink|lnkYt|lnkTg|ytOpened|shell\.openExternal/i);
+}
+assert.match(main, /setWindowOpenHandler\(\(\) => \(\{ action: 'deny' \}\)\)/);
+assert.match(html, /Zamontuj dysk/);
+assert.match(html, /Szyfrowanie plików/);
+assert.match(ui, /toLocaleString\('pl-PL'/);
+const config = JSON.parse(read('package.json'));
+assert.deepStrictEqual(config.build.nsis.installerLanguages, ['pl_PL']);
+assert.strictEqual(config.build.nsis.language, '1045');
+console.log('OK: polski interfejs, identyfikatory kontrolek i brak odnośników promocyjnych');

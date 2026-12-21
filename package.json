@@ -1,7 +1,7 @@
 {
   "name": "xerife-teledisco",
   "version": "0.10.0",
-  "description": "Xerife TeleDisco - use o Telegram como uma unidade de disco ilimitada no Windows",
+  "description": "TeleDisco DW – Telegram jako dysk w systemie Windows",
   "main": "main.js",
   "author": "Xerife Tech",
   "license": "MIT",
@@ -47,6 +47,9 @@
     },
     "nsis": {
       "include": "build/installer.nsh",
+      "installerLanguages": ["pl_PL"],
+      "language": "1045",
+      "multiLanguageInstaller": true,
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,

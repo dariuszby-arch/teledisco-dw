@@ -1,229 +1,228 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="pl">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Xerife TeleDisco</title>
+<title>TeleDisco DW</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <aside class="lateral">
   <div class="marca">
     <img src="../assets/icon.png" alt="">
-    <div><b>TeleDisco</b><small>Telegram como HD</small></div>
+    <div><b>TeleDisco DW</b><small>Telegram jako dysk</small></div>
   </div>
   <nav>
-    <button class="nav ativo" data-tela="unidade">Unidade</button>
-    <button class="nav" data-tela="sync">Sincronizar</button>
-    <button class="nav" data-tela="opcoes">Opções</button>
-    <button class="nav" data-tela="registro">Registro</button>
+    <button class="nav ativo" data-tela="unidade">Dysk</button>
+    <button class="nav" data-tela="sync">Synchronizacja</button>
+    <button class="nav" data-tela="opcoes">Ustawienia</button>
+    <button class="nav" data-tela="registro">Dziennik</button>
   </nav>
   <div class="usuario" id="usuario"></div>
   <footer>
-    Criado por <b>Xerife Tech</b><br>
-    <a href="#" id="lnkYt">YouTube @xerifetech</a> · <a href="#" id="lnkTg">Telegram</a>
+    Na podstawie programu <b>Xerife Tech</b>
   </footer>
 </aside>
 
 <main>
   <!-- Login: QR Code ou telefone -->
   <section id="telaLogin" class="tela oculto">
-    <h1>Entrar no <span class="neon">Telegram</span></h1>
-    <p class="sub">Depois do login é tudo automático: o canal privado <b>Xerife TeleDisco</b> é criado na sua conta e a unidade é montada.</p>
-    <div class="aviso beta">⚠️ <b>Versão de testes.</b> O TeleDisco ainda está sendo testado: use só com arquivos que você tem cópia em outro lugar. Nada de colocar aqui seus únicos arquivos pessoais ou importantes por enquanto.</div>
-    <p class="erro-inline oculto" id="semChave">Esta cópia do TeleDisco está incompleta (sem a chave do app). Baixe de novo pelo canal Xerife Tech.</p>
+    <h1>Zaloguj się do <span class="neon">Telegram</span></h1>
+    <p class="sub">Po zalogowaniu wszystko odbywa się automatycznie: prywatny kanał <b>Xerife TeleDisco</b> zostanie utworzony na Twoim koncie, a dysk zamontowany.</p>
+    <div class="aviso beta">⚠️ <b>Wersja testowa.</b> TeleDisco jest nadal testowany. Używaj tylko plików, których kopię masz w innym miejscu. Nie przechowuj tutaj jedynej kopii ważnych plików.</div>
+    <p class="erro-inline oculto" id="semChave">Brakuje klucza API aplikacji Telegram. Skonfiguruj własny klucz.</p>
     <div class="cartao oculto" id="passoReconectando">
-      <h2>Entrando na sua conta...</h2>
-      <p class="dica" id="dicaReconectando">Usando o login salvo. Não precisa escanear de novo.</p>
+      <h2>Logowanie do konta...</h2>
+      <p class="dica" id="dicaReconectando">Używanie zapisanej sesji. Nie trzeba ponownie skanować kodu.</p>
       <div class="barra"><i class="anda"></i></div>
-      <div class="acoes"><button class="sec" id="btOutraConta">Entrar com outra conta</button></div>
+      <div class="acoes"><button class="sec" id="btOutraConta">Zaloguj się na inne konto</button></div>
     </div>
     <div class="abas" id="abas">
-      <button class="aba ativo" data-aba="qr">QR Code</button>
-      <button class="aba" data-aba="tel">Telefone</button>
+      <button class="aba ativo" data-aba="qr">Kod QR</button>
+      <button class="aba" data-aba="tel">Telefon</button>
     </div>
     <div class="cartao qrcartao" id="passoQr">
-      <div class="qrbox"><img id="qrImg" alt="QR Code de login"><div id="qrCarregando" class="qrcarr">Gerando QR Code…</div></div>
+      <div class="qrbox"><img id="qrImg" alt="Kod QR logowania"><div id="qrCarregando" class="qrcarr">Generowanie kodu QR…</div></div>
       <ol class="passos">
-        <li>Abra o <b>Telegram</b> no celular.</li>
-        <li>Vá em <b>Configurações → Dispositivos → Conectar dispositivo</b>.</li>
-        <li>Aponte a câmera para este QR Code.</li>
+        <li>Otwórz <b>Telegram</b> w telefonie.</li>
+        <li>Przejdź do <b>Ustawienia → Urządzenia → Połącz urządzenie</b>.</li>
+        <li>Skieruj aparat na ten kod QR.</li>
       </ol>
     </div>
     <div class="cartao oculto" id="passoTel">
-      <h2>Seu número</h2>
-      <label>Seu número do Telegram (com DDD)<input id="tel" placeholder="+55 00 00000-0000" inputmode="tel" autocomplete="off"></label>
+      <h2>Twój numer telefonu</h2>
+      <label>Numer telefonu Telegrama (z kodem kraju)<input id="tel" placeholder="+48 000 000 000" inputmode="tel" autocomplete="off"></label>
       <p class="dica" id="telPrevia"></p>
-      <div class="acoes"><button class="prim" id="btCodigo">Enviar código</button></div>
+      <div class="acoes"><button class="prim" id="btCodigo">Wyślij kod</button></div>
     </div>
     <div class="cartao oculto" id="passoCod">
-      <h2>Código</h2>
-      <p class="dica" id="dicaCod">Digite o código que chegou no app do Telegram.</p>
-      <label>Código<input id="cod" inputmode="numeric" maxlength="8" placeholder="12345"></label>
-      <div class="acoes"><button class="prim" id="btEntrar">Entrar</button><button class="sec" id="btVoltarTel">Voltar</button></div>
+      <h2>Kod</h2>
+      <p class="dica" id="dicaCod">Wpisz kod otrzymany w aplikacji Telegram.</p>
+      <label>Kod<input id="cod" inputmode="numeric" maxlength="8" placeholder="12345"></label>
+      <div class="acoes"><button class="prim" id="btEntrar">Zaloguj się</button><button class="sec" id="btVoltarTel">Wstecz</button></div>
     </div>
     <div class="cartao oculto" id="passoSenha">
-      <h2>Verificação em duas etapas</h2>
-      <p class="dica">Sua conta tem senha de duas etapas. Digite-a para concluir.</p>
-      <label>Senha da nuvem do Telegram<input id="senha" type="password" autocomplete="off"></label>
-      <div class="acoes"><button class="prim" id="btSenha">Confirmar</button></div>
+      <h2>Weryfikacja dwuetapowa</h2>
+      <p class="dica">Twoje konto ma hasło weryfikacji dwuetapowej. Wpisz je, aby zakończyć logowanie.</p>
+      <label>Hasło weryfikacji dwuetapowej Telegrama<input id="senha" type="password" autocomplete="off"></label>
+      <div class="acoes"><button class="prim" id="btSenha">Potwierdź</button></div>
     </div>
   </section>
 
   <!-- Painel -->
   <section id="telaUnidade" class="tela oculto">
-    <div class="aviso beta">⚠️ <b>Versão de testes.</b> O TeleDisco ainda está sendo testado: use só com arquivos que você tem cópia em outro lugar. Nada de colocar aqui seus únicos arquivos pessoais ou importantes por enquanto.</div>
+    <div class="aviso beta">⚠️ <b>Wersja testowa.</b> TeleDisco jest nadal testowany. Używaj tylko plików, których kopię masz w innym miejscu. Nie przechowuj tutaj jedynej kopii ważnych plików.</div>
     <div class="disco" id="disco">
       <div class="disco-icone"><img src="../assets/icon.png" alt=""></div>
       <div class="disco-info">
-        <h1 id="discoTitulo">TeleDisco</h1>
-        <p id="discoSub" class="sub">Desmontado</p>
+        <h1 id="discoTitulo">TeleDisco DW</h1>
+        <p id="discoSub" class="sub">Odmontowany</p>
         <div class="barra"><i style="width:2%"></i></div>
-        <small id="discoUso">∞ livre</small>
+        <small id="discoUso">∞ wolnego miejsca</small>
       </div>
       <div class="disco-acoes">
-        <label class="letra">Letra<select id="letra"></select></label>
-        <button class="prim" id="btMontar">Montar unidade</button>
-        <button class="sec oculto" id="btAbrir">Abrir no Explorador</button>
-        <button class="sec oculto" id="btDesmontar">Desmontar</button>
+        <label class="letra">Litera dysku<select id="letra"></select></label>
+        <button class="prim" id="btMontar">Zamontuj dysk</button>
+        <button class="sec oculto" id="btAbrir">Otwórz w Eksploratorze</button>
+        <button class="sec oculto" id="btDesmontar">Odmontuj</button>
       </div>
     </div>
 
     <div class="grade">
-      <div class="numero"><b id="nArq">0</b><span>arquivos</span></div>
-      <div class="numero"><b id="nPastas">0</b><span>pastas</span></div>
-      <div class="numero"><b id="nUso">0 B</b><span>no Telegram</span></div>
-      <div class="numero"><b id="nModo">—</b><span>modo</span></div>
+      <div class="numero"><b id="nArq">0</b><span>pliki</span></div>
+      <div class="numero"><b id="nPastas">0</b><span>foldery</span></div>
+      <div class="numero"><b id="nUso">0 B</b><span>w Telegramie</span></div>
+      <div class="numero"><b id="nModo">—</b><span>tryb</span></div>
     </div>
 
     <div class="cartao">
-      <h2>Transferências</h2>
-      <div id="atividade" class="atividade"><p class="vazio">Nenhuma transferência agora.</p></div>
+      <h2>Transfery</h2>
+      <div id="atividade" class="atividade"><p class="vazio">Brak aktywnych transferów.</p></div>
     </div>
     <div class="aviso oculto" id="avisoWinfsp">
-      <span>Falta o componente <b>WinFsp</b>: sem ele a unidade só aceita arquivos de até 50 MB. Ele já vem junto com o TeleDisco, é só instalar (o Windows vai pedir permissão).</span>
-      <button class="prim" id="btWinfsp">Instalar WinFsp</button>
+      <span>Brakuje składnika <b>WinFsp</b>: bez niego obsługiwane są tylko pliki do 50 MB. Jest dołączony do programu; wystarczy go zainstalować (Windows poprosi o zgodę).</span>
+      <button class="prim" id="btWinfsp">Zainstaluj WinFsp</button>
     </div>
   </section>
 
   <section id="telaSync" class="tela oculto">
-    <h1>Sincronizar</h1>
-    <p class="sub">Traz para a unidade os arquivos que você já tem no Telegram, organizados em pastas. Nada é reenviado nem ocupa espaço extra.</p>
+    <h1>Synchronizacja</h1>
+    <p class="sub">Udostępnia na dysku pliki już zapisane w Telegramie, uporządkowane w folderach. Nic nie jest przesyłane ponownie ani nie zajmuje dodatkowego miejsca.</p>
     <div class="cartao">
-      <h2>Como fica na unidade</h2>
-      <p class="dica caminho">TeleDisco\Telegram\<b>Nome da conversa</b>\Fotos · Vídeos · Músicas · Documentos · Programas · Compactados · Outros</p>
-      <p class="dica">Apagar um arquivo dessa pasta tira ele só da unidade: a mensagem original continua no Telegram. Figurinhas, GIFs, áudios de voz e vídeos redondos ficam de fora.</p>
-      <div class="sync-status" id="syncStatus">Ainda não sincronizado.</div>
+      <h2>Struktura dysku</h2>
+      <p class="dica caminho">TeleDisco\Telegram\<b>Nazwa rozmowy</b>\Fotos (zdjęcia) · Vídeos (filmy) · Músicas (muzyka) · Documentos (dokumenty) · Programas · Compactados (archiwa) · Outros (inne)</p>
+      <p class="dica">Usunięcie pliku z tego folderu usuwa go tylko z dysku; oryginalna wiadomość pozostaje w Telegramie. Naklejki, GIF-y, wiadomości głosowe i okrągłe filmy są pomijane.</p>
+      <div class="sync-status" id="syncStatus">Jeszcze nie zsynchronizowano.</div>
       <div class="barra oculto" id="syncBarra"><i class="anda"></i></div>
       <div class="acoes">
-        <button class="prim" id="btSincronizar">Sincronizar agora</button>
+        <button class="prim" id="btSincronizar">Synchronizuj teraz</button>
       </div>
-      <h2>Agenda</h2>
-      <label class="chave"><input type="checkbox" id="optSyncAuto"> Sincronizar sozinho</label>
+      <h2>Harmonogram</h2>
+      <label class="chave"><input type="checkbox" id="optSyncAuto"> Synchronizuj automatycznie</label>
       <div class="linha" id="agenda">
-        <label>Quando<select id="syncModo"><option value="intervalo">A cada intervalo</option><option value="horario">Todo dia no horário</option></select></label>
-        <label id="lblIntervalo">Intervalo<select id="syncIntervalo">
-          <option value="5">5 minutos</option><option value="15">15 minutos</option><option value="30">30 minutos</option><option value="60">1 hora</option>
-          <option value="120">2 horas</option><option value="360">6 horas</option><option value="720">12 horas</option><option value="1440">1 vez por dia</option>
+        <label>Kiedy<select id="syncModo"><option value="intervalo">W określonych odstępach</option><option value="horario">Codziennie o określonej godzinie</option></select></label>
+        <label id="lblIntervalo">Odstęp<select id="syncIntervalo">
+          <option value="5">5 minut</option><option value="15">15 minut</option><option value="30">30 minut</option><option value="60">1 godzina</option>
+          <option value="120">2 godziny</option><option value="360">6 godzin</option><option value="720">12 godzin</option><option value="1440">Raz dziennie</option>
         </select></label>
-        <label id="lblHorario" class="oculto">Horário<input type="time" id="syncHorario" value="03:00"></label>
+        <label id="lblHorario" class="oculto">Godzina<input type="time" id="syncHorario" value="03:00"></label>
       </div>
-      <div class="acoes"><button class="sec" id="btSalvarAgenda">Salvar agenda</button></div>
+      <div class="acoes"><button class="sec" id="btSalvarAgenda">Zapisz harmonogram</button></div>
       <p class="dica" id="syncProxima"></p>
     </div>
     <div class="cartao">
-      <h2>Pastas = canais privados</h2>
-      <p class="dica">Cada pasta que você cria na unidade (fora da pasta Telegram) vira um <b>canal privado</b> com o mesmo nome, e os arquivos dela ficam guardados lá. E cada canal privado que você criar no Telegram, até pelo celular, vira uma pasta aqui. O que você enviar no canal aparece na pasta, e o que apagar no canal some da pasta. Renomear a pasta renomeia o canal.</p>
-      <p class="dica">Apagar a pasta inteira só tira ela da unidade: o canal continua no Telegram, com tudo, e você traz de volta aqui.</p>
-      <div class="convs" id="listaPastas"><p class="vazio">Nenhuma pasta ainda. Crie uma pasta na unidade ou um canal privado no Telegram.</p></div>
+      <h2>Foldery = kanały prywatne</h2>
+      <p class="dica">Każdy folder utworzony na dysku (poza folderem Telegram) staje się <b>kanałem prywatnym</b> o tej samej nazwie, w którym przechowywane są jego pliki. Każdy prywatny kanał utworzony w Telegramie, także na telefonie, pojawia się tutaj jako folder. Pliki przesyłane na kanał pojawiają się w folderze; usuwane z kanału znikają z folderu. Zmiana nazwy folderu zmienia nazwę kanału.</p>
+      <p class="dica">Usunięcie całego folderu usuwa go tylko z dysku. Kanał wraz z zawartością pozostaje w Telegramie i można go tutaj przywrócić.</p>
+      <div class="convs" id="listaPastas"><p class="vazio">Brak folderów. Utwórz folder na dysku lub prywatny kanał w Telegramie.</p></div>
     </div>
     <div class="cartao">
-      <h2>Conversas para sincronizar</h2>
-      <p class="dica">Marque de onde trazer os arquivos (vão para a pasta Telegram). Seus canais privados não aparecem aqui porque já viram pastas.</p>
+      <h2>Rozmowy do synchronizacji</h2>
+      <p class="dica">Wybierz rozmowy, z których pobierać pliki (trafią do folderu Telegram). Kanały prywatne nie są tutaj widoczne, ponieważ mają już własne foldery.</p>
       <div class="linha">
-        <input id="filtroConv" placeholder="Procurar conversa..." spellcheck="false">
-        <button class="sec" id="btMarcarMeus">Só os meus</button>
-        <button class="sec" id="btDesmarcar">Desmarcar todos</button>
+        <input id="filtroConv" placeholder="Szukaj rozmowy..." spellcheck="false">
+        <button class="sec" id="btMarcarMeus">Tylko moje</button>
+        <button class="sec" id="btDesmarcar">Odznacz wszystkie</button>
       </div>
-      <div class="convs" id="listaConv"><p class="vazio">Abra esta aba conectado para carregar suas conversas.</p></div>
-      <div class="acoes"><button class="sec" id="btSalvarConv">Salvar escolha</button></div>
+      <div class="convs" id="listaConv"><p class="vazio">Zaloguj się i otwórz tę zakładkę, aby wczytać rozmowy.</p></div>
+      <div class="acoes"><button class="sec" id="btSalvarConv">Zapisz wybór</button></div>
     </div>
     <div class="cartao">
-      <h2>Outros computadores</h2>
-      <p class="dica">Instale o TeleDisco no outro computador e entre com a <b>mesma conta</b>. A unidade aparece igual, com as mesmas pastas e arquivos. O que você muda em um computador aparece no outro em cerca de 1 minuto.</p>
-      <div class="acoes"><button class="sec" id="btBuscar">Buscar mudanças agora</button></div>
+      <h2>Inne komputery</h2>
+      <p class="dica">Zainstaluj TeleDisco na drugim komputerze i zaloguj się na <b>to samo konto</b>. Dysk wyświetli te same foldery i pliki. Zmiany na jednym komputerze pojawią się na drugim za około minutę.</p>
+      <div class="acoes"><button class="sec" id="btBuscar">Pobierz zmiany teraz</button></div>
     </div>
   </section>
 
   <section id="telaOpcoes" class="tela oculto">
-    <h1>Opções</h1>
+    <h1>Ustawienia</h1>
     <div class="cartao">
-      <label class="chave"><input type="checkbox" id="optAutoMount"> Montar a unidade automaticamente ao abrir</label>
-      <label class="chave"><input type="checkbox" id="optAutoStart"> Iniciar com o Windows (minimizado na bandeja)</label>
-      <h2>Como a cópia vai para o Telegram</h2>
-      <label class="chave opcao"><input type="radio" name="modoEnvio" value="direto"><span><b>Envio direto (recomendado)</b><br><small>O arquivo vai direto para o Telegram enquanto você copia. Nada é guardado no disco C:. A janela de cópia do Windows anda no ritmo real do envio, então pode demorar mais.</small></span></label>
-      <label class="chave opcao"><input type="radio" name="modoEnvio" value="cache"><span><b>Com cache no disco</b><br><small>A cópia termina rápido e o envio continua em segundo plano. Também deixa editar arquivos direto na unidade (Word, Excel). Ocupa espaço na pasta do cache.</small></span></label>
-      <label id="lblCache" class="oculto">Tamanho máximo do cache de envio (GB)<input id="optCache" type="number" min="1" max="500"></label>
-      <h2>Cache de carregamento (ícones e miniaturas)</h2>
-      <p class="dica">Guarda só o começo de cada arquivo (o que o Windows usa para miniaturas e informações), para as pastas abrirem rápido. Escolha quanto espaço ele pode usar.</p>
-      <label>Tamanho máximo<select id="optPrevias">
-        <option value="0">Desligado (não guarda nada)</option><option value="256">256 MB</option><option value="512">512 MB</option><option value="1024">1 GB</option>
+      <label class="chave"><input type="checkbox" id="optAutoMount"> Montuj dysk automatycznie po uruchomieniu</label>
+      <label class="chave"><input type="checkbox" id="optAutoStart"> Uruchamiaj wraz z Windows (w zasobniku systemowym)</label>
+      <h2>Sposób przesyłania plików do Telegrama</h2>
+      <label class="chave opcao"><input type="radio" name="modoEnvio" value="direto"><span><b>Przesyłanie bezpośrednie (zalecane)</b><br><small>Plik jest przesyłany bezpośrednio do Telegrama podczas kopiowania. Nie jest zapisywany na dysku C:. Postęp kopiowania odpowiada rzeczywistej szybkości przesyłania, dlatego może to potrwać dłużej.</small></span></label>
+      <label class="chave opcao"><input type="radio" name="modoEnvio" value="cache"><span><b>Z pamięcią podręczną na dysku</b><br><small>Kopiowanie kończy się szybko, a przesyłanie odbywa się w tle. Można także edytować pliki bezpośrednio na dysku (np. Word, Excel). Zajmuje miejsce w folderze pamięci podręcznej.</small></span></label>
+      <label id="lblCache" class="oculto">Maksymalny rozmiar pamięci podręcznej wysyłania (GB)<input id="optCache" type="number" min="1" max="500"></label>
+      <h2>Pamięć podręczna odczytu (ikony i miniatury)</h2>
+      <p class="dica">Przechowuje początkowe fragmenty plików wykorzystywane przez Windows do miniatur i informacji, dzięki czemu foldery otwierają się szybciej. Wybierz dostępne miejsce.</p>
+      <label>Maksymalny rozmiar<select id="optPrevias">
+        <option value="0">Wyłączona (nic nie zapisuje)</option><option value="256">256 MB</option><option value="512">512 MB</option><option value="1024">1 GB</option>
         <option value="2048">2 GB</option><option value="5120">5 GB</option><option value="10240">10 GB</option>
       </select></label>
       <p class="dica" id="infoPrevias"></p>
-      <h2>Pasta do cache</h2>
-      <p class="dica">Para não ocupar o disco C:, coloque o cache em outro disco (ex.: D:).</p>
+      <h2>Folder pamięci podręcznej</h2>
+      <p class="dica">Aby nie zajmować dysku C:, umieść pamięć podręczną na innym dysku (np. D:).</p>
       <p class="dica caminho" id="infoPastaCache"></p>
-      <div class="acoes"><button class="sec" id="btPastaCache">Escolher outra pasta...</button><button class="sec" id="btPastaPadrao">Usar a pasta padrão</button></div>
-      <h2>Ícones e miniaturas</h2>
-      <label class="chave"><input type="checkbox" id="optMiniaturas"> Pré-carregar ícones e miniaturas de toda a unidade em segundo plano</label>
-      <p class="dica">Prepara aos poucos, sem atrapalhar, os ícones de programas e as miniaturas de fotos, vídeos, PDF, livros e documentos. O Windows guarda tudo, então as pastas já abrem com os ícones prontos — até depois de reiniciar. A pasta que você abre passa na frente.</p>
+      <div class="acoes"><button class="sec" id="btPastaCache">Wybierz inny folder...</button><button class="sec" id="btPastaPadrao">Użyj folderu domyślnego</button></div>
+      <h2>Ikony i miniatury</h2>
+      <label class="chave"><input type="checkbox" id="optMiniaturas"> Wczytuj ikony i miniatury całego dysku w tle</label>
+      <p class="dica">Stopniowo przygotowuje ikony programów oraz miniatury zdjęć, filmów, PDF-ów, książek i dokumentów. Windows je zapamiętuje, więc foldery otwierają się z gotowymi ikonami, także po restarcie. Otwarty folder ma pierwszeństwo.</p>
       <p class="dica" id="infoMiniaturas"></p>
-      <div class="acoes"><button class="prim" id="btSalvarOpc">Salvar</button><button class="sec" id="btLimparPrevias">Limpar cache de carregamento</button></div>
+      <div class="acoes"><button class="prim" id="btSalvarOpc">Zapisz</button><button class="sec" id="btLimparPrevias">Wyczyść pamięć podręczną odczytu</button></div>
     </div>
     <div class="cartao">
-      <h2>Criptografia dos arquivos (opcional)</h2>
-      <p class="dica">Vem desligada. Ligando, cada arquivo que você enviar é <b>cifrado aqui no seu computador</b> (AES-256) antes de ir para o Telegram. Lá fica só um arquivo embaralhado com nome aleatório: <b>ninguém consegue abrir</b>, nem o próprio Telegram, nem quem entrar na sua conta. Só abre pelo TeleDisco, com a sua conta e a sua senha de criptografia.</p>
-      <div class="aviso">Se você esquecer essa senha, os arquivos cifrados não podem ser recuperados por ninguém. E eles não abrem pelo app do Telegram no celular, só pelo TeleDisco. Os arquivos que já estão na unidade não mudam: vale para os próximos envios.</div>
+      <h2>Szyfrowanie plików (opcjonalne)</h2>
+      <p class="dica">Domyślnie wyłączone. Po włączeniu każdy wysyłany plik jest <b>szyfrowany na Twoim komputerze</b> (AES-256) przed przesłaniem do Telegrama. Tam pozostaje tylko zaszyfrowany plik o losowej nazwie: <b>bez klucza nie można go otworzyć</b>, nawet w Telegramie lub po uzyskaniu dostępu do Twojego konta. Otworzysz go w TeleDisco, używając konta i hasła szyfrowania.</p>
+      <div class="aviso">Jeżeli zapomnisz hasła, zaszyfrowanych plików nie będzie można odzyskać. Nie otworzysz ich w mobilnym Telegramie, tylko w TeleDisco. Pliki już zapisane na dysku pozostają bez zmian — opcja dotyczy kolejnych transferów.</div>
       <p class="dica" id="cifraStatus"></p>
       <div id="cifraNova" class="oculto">
         <div class="linha">
-          <label>Crie uma senha (mínimo 6 caracteres)<input type="password" id="cifraSenha1" autocomplete="new-password"></label>
-          <label>Repita a senha<input type="password" id="cifraSenha2" autocomplete="new-password"></label>
+          <label>Utwórz hasło (minimum 6 znaków)<input type="password" id="cifraSenha1" autocomplete="new-password"></label>
+          <label>Powtórz hasło<input type="password" id="cifraSenha2" autocomplete="new-password"></label>
         </div>
-        <div class="acoes"><button class="prim" id="btCifraLigar">Ligar criptografia</button></div>
+        <div class="acoes"><button class="prim" id="btCifraLigar">Włącz szyfrowanie</button></div>
       </div>
       <div id="cifraDesbloq" class="oculto">
-        <div class="linha"><label>Senha de criptografia<input type="password" id="cifraSenhaDesbloq" autocomplete="off"></label></div>
-        <div class="acoes"><button class="prim" id="btCifraDesbloq">Desbloquear neste computador</button></div>
+        <div class="linha"><label>Hasło szyfrowania<input type="password" id="cifraSenhaDesbloq" autocomplete="off"></label></div>
+        <div class="acoes"><button class="prim" id="btCifraDesbloq">Odblokuj na tym komputerze</button></div>
       </div>
       <div id="cifraAtiva" class="oculto">
-        <label class="chave"><input type="checkbox" id="optCifrar"> Cifrar os próximos arquivos enviados</label>
+        <label class="chave"><input type="checkbox" id="optCifrar"> Szyfruj kolejne wysyłane pliki</label>
         <details>
-          <summary>Trocar a senha</summary>
+          <summary>Zmień hasło</summary>
           <div class="linha">
-            <label>Senha atual<input type="password" id="cifraAtual" autocomplete="off"></label>
-            <label>Nova senha<input type="password" id="cifraNova1" autocomplete="new-password"></label>
-            <label>Repita a nova<input type="password" id="cifraNova2" autocomplete="new-password"></label>
+            <label>Aktualne hasło<input type="password" id="cifraAtual" autocomplete="off"></label>
+            <label>Nowe hasło<input type="password" id="cifraNova1" autocomplete="new-password"></label>
+            <label>Powtórz nowe hasło<input type="password" id="cifraNova2" autocomplete="new-password"></label>
           </div>
-          <div class="acoes"><button class="sec" id="btCifraTrocar">Trocar senha</button></div>
+          <div class="acoes"><button class="sec" id="btCifraTrocar">Zmień hasło</button></div>
         </details>
       </div>
     </div>
     <div class="cartao">
-      <h2>Conta e dados</h2>
-      <p class="dica">Os arquivos ficam no canal privado <b id="nomeCanal">Xerife TeleDisco</b>. O índice (nomes e pastas) é salvo também no canal, fixado.</p>
+      <h2>Konto i dane</h2>
+      <p class="dica">Pliki są przechowywane na kanale prywatnym <b id="nomeCanal">Xerife TeleDisco</b>. Indeks (nazwy i foldery) również jest zapisywany i przypinany na kanale.</p>
       <div class="acoes">
-        <button class="sec" id="btBackup">Salvar índice no Telegram agora</button>
-        <button class="sec" id="btDados">Abrir pasta de dados</button>
-        <button class="perigo" id="btSair">Sair da conta</button>
+        <button class="sec" id="btBackup">Zapisz indeks w Telegramie teraz</button>
+        <button class="sec" id="btDados">Otwórz folder danych</button>
+        <button class="perigo" id="btSair">Wyloguj się</button>
       </div>
     </div>
   </section>
 
   <section id="telaRegistro" class="tela oculto">
-    <h1>Registro</h1>
+    <h1>Dziennik</h1>
     <pre id="log" class="log"></pre>
   </section>
 

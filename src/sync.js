@@ -83,7 +83,7 @@ async function importarConversas(tg, index, conversas, { log, progresso, cancela
     c.lastId = maior;
     c.sinc = Date.now();
     index.changed();
-    if (log) log(`Sincronização: ${c.title} -> ${novos} arquivo(s) novo(s).`);
+    if (log) log(`Synchronizacja: ${c.title} — nowych plików: ${novos}.`);
   }
   return total;
 }
