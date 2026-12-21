@@ -1,0 +1,114 @@
+name: TeleDisco DW1 PL - Windows x64
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-windows.yml'
+      - 'build/**'
+      - 'renderer/**'
+      - 'src/**'
+      - 'test/**'
+      - 'main.js'
+      - 'preload.js'
+      - 'package.json'
+      - 'package-lock.json'
+permissions:
+  contents: read
+concurrency:
+  group: teledisco-dw-windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      RCLONE_VERSION: '1.76.1'
+      WINFSP_TAG: 'v2.2'
+    steps:
+      - name: Pobranie źródeł
+        uses: actions/checkout@v4
+      - name: Konfiguracja Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Instalacja zależności npm
+        run: npm ci
+      - name: Pobranie rclone i WinFsp z oficjalnych wydań
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force vendor | Out-Null
+          $rcloneArchive = "rclone-v${env:RCLONE_VERSION}-windows-amd64.zip"
+          $rcloneBase = "https://downloads.rclone.org/v${env:RCLONE_VERSION}"
+          $archive = Join-Path $env:RUNNER_TEMP $rcloneArchive
+          $sums = Join-Path $env:RUNNER_TEMP 'rclone-SHA256SUMS'
+          Invoke-WebRequest "$rcloneBase/$rcloneArchive" -OutFile $archive
+          Invoke-WebRequest "$rcloneBase/SHA256SUMS" -OutFile $sums
+          $entry = Get-Content $sums | Where-Object { $_ -match ("^[0-9A-Fa-f]{64}\s+\*?" + [regex]::Escape($rcloneArchive) + "$") }
+          if (@($entry).Count -ne 1) { throw 'Nie znaleziono jednoznacznej sumy SHA256 rclone.' }
+          $expected = ($entry -split '\s+')[0]
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $expected) { throw 'Niezgodna suma SHA256 rclone.' }
+          $unpack = Join-Path $env:RUNNER_TEMP 'rclone-unpacked'
+          Expand-Archive -Path $archive -DestinationPath $unpack -Force
+          $rclone = Get-ChildItem $unpack -Filter rclone.exe -Recurse -File
+          if (@($rclone).Count -ne 1) { throw 'Brak pliku rclone.exe.' }
+          Copy-Item $rclone.FullName vendor/rclone.exe -Force
+          & ./vendor/rclone.exe version
+          if ($LASTEXITCODE -ne 0) { throw 'rclone.exe nie uruchamia się.' }
+          $headers = @{ Accept = 'application/vnd.github+json'; 'User-Agent' = 'TeleDisco-DW-CI' }
+          $release = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/winfsp/winfsp/releases/tags/$env:WINFSP_TAG"
+          if ($release.prerelease -or $release.draft) { throw 'Wybrano niestabilne wydanie WinFsp.' }
+          $asset = @($release.assets | Where-Object { $_.name -match '^winfsp-2\.2\.\d+\.msi$' })
+          if ($asset.Count -ne 1) { throw 'Nie znaleziono jednoznacznego instalatora MSI WinFsp.' }
+          $asset = $asset[0]
+          if ($asset.digest -match '^sha256:([a-fA-F0-9]{64})$') {
+            $expected = $Matches[1]
+          } else {
+            $pattern = [regex]::Escape($asset.name) + '\x60?\s*:\s*\x60?([a-fA-F0-9]{64})'
+            $match = [regex]::Match($release.body, $pattern)
+            if (!$match.Success) { throw 'Brak oficjalnej sumy SHA256 WinFsp.' }
+            $expected = $match.Groups[1].Value
+          }
+          Invoke-WebRequest $asset.browser_download_url -OutFile vendor/winfsp.msi
+          if ((Get-FileHash vendor/winfsp.msi -Algorithm SHA256).Hash -ne $expected) { throw 'Niezgodna suma SHA256 WinFsp.' }
+          Write-Host "WinFsp: $($asset.name)"
+      - name: Test polskiego interfejsu i silnika
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($test in @('test-ui-pl.js','test-envio-cifra.js','test-sync.js','test-pastas.js','test-login-cache.js')) {
+            node "test/$test"
+            if ($LASTEXITCODE -ne 0) { throw "Nieudany test: $test" }
+          }
+      - name: Kompilacja instalatora i wersji Portable
+        run: npx --no-install electron-builder --win nsis portable --x64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Weryfikacja pakietów i sumy kontrolne
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $package = Get-Content package.json -Raw | ConvertFrom-Json
+          $version = $package.version
+          $installer = "dist/Xerife-TeleDisco-$version-instalador.exe"
+          $portable = "dist/Xerife-TeleDisco-$version-portatil.exe"
+          foreach ($file in @($installer,$portable)) {
+            if (!(Test-Path $file) -or (Get-Item $file).Length -lt 1000000) { throw "Nieprawidłowy plik: $file" }
+          }
+          foreach ($name in @('rclone.exe','winfsp.msi')) {
+            if (!(Test-Path "dist/win-unpacked/resources/vendor/$name")) { throw "Brak dołączonej zależności: $name" }
+          }
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          Copy-Item $installer "artifacts/TeleDisco-DW1-PL-Windows-x64-Setup.exe"
+          Copy-Item $portable "artifacts/TeleDisco-DW1-PL-Windows-x64-Portable.exe"
+          Copy-Item LICENCA.txt artifacts/
+          Get-ChildItem artifacts -File -Filter '*.exe' | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name } | Set-Content artifacts/SHA256SUMS.txt -Encoding ascii
+      - name: Udostępnienie kompilacji testowej
+        uses: actions/upload-artifact@v4
+        with:
+          name: TeleDisco-DW1-PL-Windows-x64
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 30
