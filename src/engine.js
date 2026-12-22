@@ -767,7 +767,8 @@ class Engine {
     if (this.mounter.mountPath) return this.state();
     const r = await this.mounter.mount({ port: this.server.port, token: this.token, cacheSizeGB: this.config.cacheSizeGB, comCache: this.modoEnvio() === 'cache' });
     this.status = 'montado';
-    this._limparDisco(this.modoEnvio() === 'cache');
+    // FIX13: do not clean any VFS cache after mounting. Dirty or open writes may still need it.
+    this.log('FIX13: automatyczne czyszczenie cache po montowaniu wyłączone w wersji testowej.');
     this.log('Dysk zamontowany:', r.path);
     this._emit();
     return this.state();
