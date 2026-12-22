@@ -204,6 +204,9 @@ class Engine {
         const json=dw.clone(this.index.toJSON());
         const msgId=await tg.backupIndex(json);
         check();
+        const confirmed=await tg.findLatestIndex(msgId);
+        check();
+        if(!confirmed?.igual || confirmed.msgId!==msgId)throw new Error('Na Telegramie pojawił się inny indeks lub nie można potwierdzić zapisu.');
         this.config.lastBackupMsgId=msgId; this.saveConfig(this.config); this._gravarBase(json);
       } catch(e) {
         // No remote file deletion was attempted; retain the entry and publish the restored state later.
@@ -447,6 +450,7 @@ class Engine {
 
   async _loadIndex(fresh) {
     const hasLocal = this.index.load();
+    if (hasLocal && !this.index.meta.dw6) this._localIndexBackup(true);
     if (fresh) { if (!hasLocal) this.index.saveNow(); return; }
     try {
       const remoto = await this.tg.findLatestIndex(hasLocal ? this.config.lastBackupMsgId : null);
