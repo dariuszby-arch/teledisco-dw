@@ -7,7 +7,7 @@ const path = require('path');
 const os = require('os');
 const { classicUpload } = require('./classic-upload');
 const crypto = require('crypto');
-const { norm, parentOf, baseOf, tagParte: tagMsg } = require('./index-store');
+const { norm, parentOf, baseOf, keyOf, tagParte: tagMsg } = require('./index-store');
 
 const PART_SIZE = 1900 * 1024 * 1024; // abaixo do limite de 2 GB por arquivo do Telegram
 const FAKE_TOTAL = 1024 ** 5; // 1 PB: o Windows mostra a unidade como "infinita"
@@ -30,8 +30,10 @@ class DriveServer {
    * @param {string|function} [o.tmpDir] pasta local de preparação dos envios
    * @param {string} [o.token]  token Bearer exigido (rclone envia)
    */
-  constructor({ index, storage, tmpDir, token, log, onActivity, onOperation, ganchos }) {
+  constructor({ index, storage, tmpDir, token, log, onActivity, onOperation, ganchos, preserveMessages = false }) {
     this.index = index;
+    this.preserveMessages = preserveMessages;
+    this.uploadPaths = new Set();
     this.ganchos = ganchos || {}; // canalPara, aoCriarPasta, aoMover, antesDeApagar (pastas = canais)
     this.storage = storage;
     this.tmpDir = tmpDir || path.join(os.tmpdir(), 'teledisco-dw11');
@@ -98,14 +100,25 @@ class DriveServer {
       case 'PROPFIND': return this._propfind(req, res, p);
       case 'PROPPATCH': return this._proppatch(req, res, p);
       case 'GET': case 'HEAD': return this._get(req, res, p);
-      case 'PUT': return this._put(req, res, p);
-      case 'DELETE': return this._delete(req, res, p);
+      case 'PUT': {
+        const key = keyOf(p);
+        if (this.uploadPaths.has(key)) { req.resume(); res.writeHead(409); return res.end('Trwa już zapis do tego pliku'); }
+        this.uploadPaths.add(key);
+        try { return await this._put(req, res, p); }
+        finally { this.uploadPaths.delete(key); }
+      }
+      case 'DELETE': if (this.preserveMessages && this._uploadConflict(p)) {req.resume();res.writeHead(409);return res.end('Trwa zapis plików w tym folderze');} return this._delete(req, res, p);
       case 'MKCOL': return this._mkcol(req, res, p);
       case 'MOVE': case 'COPY': return this._moveCopy(req, res, p);
       case 'LOCK': return this._lock(req, res, p);
       case 'UNLOCK': res.writeHead(204); return res.end();
       default: res.writeHead(405); return res.end();
     }
+  }
+
+  _uploadConflict(p) {
+    const k=keyOf(p);
+    return [...this.uploadPaths].some(x => x===k || x.startsWith(k+'/') || k.startsWith(x+'/'));
   }
 
   _readBody(req) {
@@ -311,7 +324,7 @@ class DriveServer {
     } catch (e) {
       if (envio) await envio.cancelar();
       // desfaz o que já subiu
-      if (parts.length) { require('./dw6').retire(this.index.meta, parts); this.index.changed(); this.storage.deleteMessages(parts.map((x) => x.msgId), ref).catch(() => {}); }
+      if (parts.length) { require('./dw6').retire(this.index.meta, parts); this.index.changed(); if (!this.preserveMessages) this.storage.deleteMessages(parts.map((x) => x.msgId), ref).catch(() => {}); }
       this.onOperation('Błąd wysyłania', p);
       this._untrack(t);
       throw e;
@@ -321,6 +334,7 @@ class DriveServer {
     // grava no índice e apaga a versão antiga (se ninguém mais usa)
     const size = parts.reduce((a, x) => a + x.size, 0);
     const old = this.index.putFile(p, { size, parts });
+    if (this.preserveMessages) this.index.saveNow();
     const seg = Math.max((Date.now() - t.started) / 1000, 0.1);
     this.log(`Wysłano do Telegrama: ${p} (${(size / 1048576).toFixed(1).replace('.', ',')} MB w ${Math.round(seg)} s${chave ? ', zaszyfrowano' : ''})`);
     this.onOperation(existing ? 'Nadpisano' : 'Wysłano', p, '', size);
@@ -335,6 +349,7 @@ class DriveServer {
    */
   async _deleteOrphans(parts, carencia) {
     if (!parts || !parts.length) return;
+    if (this.preserveMessages) {this.log('FIX12: zachowano wiadomości źródłowe ('+parts.length+').');return {deleted:0,errors:0};}
     if (carencia) { const t = setTimeout(() => this._deleteOrphans(parts).catch(() => {}), carencia); if (t.unref) t.unref(); return; }
     const used = this.index.usedTags();
     for(const t of this.active.values())for(const tag of t.readTags||[])used.add(tag);
@@ -384,6 +399,7 @@ class DriveServer {
     if (!destHeader) { res.writeHead(400); return res.end('Brak nagłówka Destination'); }
     let dest;
     try { dest = norm(decodeURIComponent(new URL(destHeader, 'http://x').pathname)); } catch { res.writeHead(400); return res.end(); }
+    if(this.preserveMessages && (this._uploadConflict(p)||this._uploadConflict(dest))){res.writeHead(409);return res.end('Trwa zapis plików w tym folderze');}
     const overwrite = (req.headers.overwrite || 'T').toUpperCase() !== 'F';
     const existed = !!this.index.get(dest);
     const removed = req.method === 'MOVE' ? this.index.move(p, dest, overwrite) : this.index.copy(p, dest, overwrite);
@@ -409,3 +425,4 @@ class DriveServer {
 }
 
 module.exports = { DriveServer, PART_SIZE };
+
