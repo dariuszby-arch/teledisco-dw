@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('api', {
   salvarSync: call('salvarSync'),
   sincronizar: call('sincronizar'),
   buscarMudancas: call('buscarMudancas'),
+  verificarIndice: call('verificarIndice'),
   reativarPasta: call('reativarPasta'),
   sair: call('sair'),
   abrirDados: call('abrirDados'),
