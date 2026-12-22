@@ -17,6 +17,11 @@ for (const source of [html, ui, main, preload]) {
 assert.match(main, /setWindowOpenHandler\(\(\) => \(\{ action: 'deny' \}\)\)/);
 assert.match(html, /Zamontuj dysk/);
 assert.match(html, /Szyfrowanie plików/);
+assert.match(html, /Sprawdź i zaktualizuj indeks plików/);
+assert.match(html, /rozmiar plików w indeksie/);
+assert.doesNotMatch(ui, /Wybierz co najmniej jedną rozmowę/);
+assert.match(main, /engine\.verificarIndice\(\)/);
+assert.match(preload, /verificarIndice: call\('verificarIndice'\)/);
 assert.match(ui, /toLocaleString\('pl-PL'/);
 const config = JSON.parse(read('package.json'));
 assert.deepStrictEqual(config.build.linux.target, ['deb', 'AppImage']);
