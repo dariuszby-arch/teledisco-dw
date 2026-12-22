@@ -69,7 +69,7 @@ class Engine {
 
   /** Onde ficam os caches (padrão: pasta de dados; a pessoa pode escolher outro disco em Opções). */
   _pastaCache() { return this.config.pastaCache || this.dataDir; }
-  // FIX2: tryb zgodny z Xerife 0.9.2; tylko świadomy wybór 'direto' wyłącza cache.
+  // FIX3: 'direto' pozostaje identyfikatorem ustawienia, ale włącza cache tylko zapisu (writes).
   modoEnvio() { return this.config.modoEnvio === 'direto' ? 'direto' : 'cache'; }
   _limitePrevias() { const mb = this.config.cachePreviasMB; return mb === undefined || mb === null ? 1024 : Math.max(0, Number(mb) || 0); }
 
@@ -565,7 +565,7 @@ class Engine {
     const r = await this.mounter.mount({ letter: this.config.letter || 'T', port: this.server.port, token: this.token, label: 'TeleDisco', cacheSizeGB: this.config.cacheSizeGB, comCache: this.modoEnvio() === 'cache' });
     this.status = 'montado';
     if (r.mode === 'rclone' && this.config.miniaturas !== false) this.miniaturas.iniciar();
-    this._limparDisco(r.mode === 'rclone' && this.modoEnvio() === 'cache');
+    this._limparDisco(r.mode === 'rclone');
     this.log(`Dysk ${r.letter}: zamontowany (${r.mode === 'rclone' ? 'tryb pełny' : 'tryb natywny'}).`);
     this._emit();
     return this.state();
@@ -622,7 +622,7 @@ class Engine {
 
   /**
    * Opções de cache/envio. Devolve true se a unidade precisa ser remontada para valer.
-   * modoEnvio: 'cache' (domyślny, pełna pamięć podręczna) | 'direto' (opcjonalny, bez cache wysyłania).
+   * modoEnvio: 'cache' (domyślny, pełna pamięć podręczna) | 'direto' (opcjonalny, pamięć podręczna tylko zapisu).
    */
   setOpcoesCache({ modoEnvio, cachePreviasMB, pastaCache }) {
     let remontar = false;
@@ -638,7 +638,7 @@ class Engine {
         this.config.pastaCache = nova || undefined;
         this.mounter.cacheDir = path.join(this._pastaCache(), 'cache');
         if (this.tg && this.tg.previas) { this.tg.previas.limpar().catch(() => {}); }
-        remontar = remontar || this.modoEnvio() === 'cache';
+        remontar = true;
         this._trocarPrevias = true;
       }
     }
