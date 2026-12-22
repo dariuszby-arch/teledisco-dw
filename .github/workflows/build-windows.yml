@@ -1,33 +1,29 @@
-name: TeleDisco DW1 PL - Windows x64
+name: TeleDisco DW1 PL FIX11 - publiczne wydanie Windows i MX Linux
 on:
   workflow_dispatch:
   push:
     branches: [main]
     paths:
       - '.github/workflows/build-windows.yml'
-      - 'build/**'
-      - 'renderer/**'
-      - 'src/**'
-      - 'test/**'
-      - 'main.js'
-      - 'preload.js'
-      - 'package.json'
-      - 'package-lock.json'
 permissions:
   contents: read
 concurrency:
-  group: teledisco-dw-windows-${{ github.ref }}
-  cancel-in-progress: true
+  group: teledisco-dw-release-fix11
+  cancel-in-progress: false
 jobs:
-  build:
+  windows:
     runs-on: windows-2022
     timeout-minutes: 45
     env:
       DW_RCLONE_RELEASE: '1.76.1'
       WINFSP_TAG: 'v2.2'
     steps:
-      - name: Pobranie źródeł
+      - name: Pobranie sprawdzonych źródeł DW
         uses: actions/checkout@v4
+        with:
+          repository: dariuszby-arch/teledisco-dw
+          ref: 'cd5d7ab40757f369a603c9425877e5e77306264d'
+          persist-credentials: false
       - name: Konfiguracja Node.js
         uses: actions/setup-node@v4
         with:
@@ -35,6 +31,9 @@ jobs:
           cache: npm
       - name: Instalacja zależności npm
         run: npm ci
+      - name: Weryfikacja nowego podpisu w interfejsie
+        run: |
+          node -e "const html=require('fs').readFileSync('renderer/index.html','utf8'); if(!html.includes('Rozbudowa: <b>Xerife tech</b>') || html.includes('Na podstawie programu <b>Xerife Tech</b>')) process.exit(1);"
       - name: Pobranie rclone i WinFsp z oficjalnych wydań
         shell: pwsh
         run: |
@@ -78,10 +77,27 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($test in @('test-ui-pl.js','test-envio-cifra.js','test-sync.js','test-pastas.js','test-login-cache.js','test-index-audit.js')) {
+          foreach ($test in @('test-ui-pl.js','test-classic-upload.js','test-envio-cifra.js','test-sync.js','test-pastas.js','test-login-cache.js','test-index-audit.js','test-dw6.js','test-dw6-engine.js','test-dw8-reads.js','test-dw9-delete.js')) {
             node "test/$test"
             if ($LASTEXITCODE -ne 0) { throw "Nieudany test: $test" }
           }
+      - name: Test kompaktowego okna FIX11 (Electron)
+        run: npx --no-install electron test/test-dashboard-layout.js --disable-gpu
+      - name: Instalacja WinFsp na maszynie testowej
+        shell: pwsh
+        run: |
+          $p = Start-Process msiexec.exe -ArgumentList @('/i', ('"' + (Join-Path $PWD 'vendor/winfsp.msi') + '"'), '/quiet', '/norestart') -Wait -PassThru
+          if ($p.ExitCode -notin @(0,3010)) { throw "WinFsp installer: $($p.ExitCode)" }
+      - name: Test kopiowania przez WinFsp w obu trybach
+        shell: pwsh
+        run: |
+          node test/test-drive.js
+          if ($LASTEXITCODE -ne 0) { throw 'Błąd testu pełnego cache' }
+          node test/test-drive.js --writes
+          if ($LASTEXITCODE -ne 0) { throw 'Błąd testu cache zapisu' }
+      - name: Kontrola braku osadzonego klucza API
+        shell: pwsh
+        run: if (Test-Path src/chave-api.dat) { throw 'Publiczna kompilacja nie może zawierać klucza API' }
       - name: Kompilacja instalatora i wersji Portable
         run: npx --no-install electron-builder --win nsis portable --x64 --publish never
         env:
@@ -100,15 +116,148 @@ jobs:
           foreach ($name in @('rclone.exe','winfsp.msi')) {
             if (!(Test-Path "dist/win-unpacked/resources/vendor/$name")) { throw "Brak dołączonej zależności: $name" }
           }
+          node -e 'import("@electron/asar").then(m=>{const list=m.listPackage||m.default?.listPackage; if(list("dist/win-unpacked/resources/app.asar").some(p=>String(p).endsWith("chave-api.dat")))throw Error("Publiczny pakiet zawiera klucz API"); console.log("Pakiet bez osadzonego klucza API: OK");}).catch(e=>{console.error(e.message);process.exit(1);});'
+          if ($LASTEXITCODE -ne 0) { throw 'Nie potwierdzono braku osadzonego klucza API.' }
           New-Item -ItemType Directory -Force artifacts | Out-Null
-          Copy-Item $installer "artifacts/TeleDisco-DW1-PL-FIX4-Windows-x64-Setup.exe"
-          Copy-Item $portable "artifacts/TeleDisco-DW1-PL-FIX4-Windows-x64-Portable.exe"
+          Copy-Item $installer "artifacts/TeleDisco-DW1-PL-FIX11-Windows-x64-Setup-PUBLIC.exe"
+          Copy-Item $portable "artifacts/TeleDisco-DW1-PL-FIX11-Windows-x64-Portable-PUBLIC.exe"
           Copy-Item LICENCA.txt artifacts/
           Get-ChildItem artifacts -File -Filter '*.exe' | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name } | Set-Content artifacts/SHA256SUMS.txt -Encoding ascii
-      - name: Udostępnienie kompilacji testowej
+      - name: Udostępnienie publicznej kompilacji
         uses: actions/upload-artifact@v4
         with:
-          name: TeleDisco-DW1-PL-FIX4-Windows-x64
+          name: TeleDisco-DW1-PL-FIX11-Windows-x64-PUBLIC
           path: artifacts/
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 14
+  mx:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      DW_RCLONE_RELEASE: '1.76.1'
+    steps:
+      - name: Pobranie sprawdzonych źródeł MX
+        uses: actions/checkout@v4
+        with:
+          repository: dariuszby-arch/teledisco-dw
+          ref: 'a2b299b2ab75cbe44e7090d6e9e559709cc82afc'
+          persist-credentials: false
+      - name: Konfiguracja Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Zależności i FUSE
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends fuse3 libfuse2 xvfb xauth
+          sudo modprobe fuse || true
+          npm ci
+      - name: Weryfikacja nowego podpisu w interfejsie
+        run: |
+          node -e "const html=require('fs').readFileSync('renderer/index.html','utf8'); if(!html.includes('Rozbudowa: <b>Xerife tech</b>') || html.includes('Na podstawie programu <b>Xerife Tech</b>')) process.exit(1);"
+      - name: Pobranie i weryfikacja rclone
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="rclone-v$DW_RCLONE_RELEASE-linux-amd64.zip"
+          base="https://downloads.rclone.org/v$DW_RCLONE_RELEASE"
+          curl -fsSL --retry 3 "$base/$archive" -o "$RUNNER_TEMP/$archive"
+          curl -fsSL --retry 3 "$base/SHA256SUMS" -o "$RUNNER_TEMP/rclone-SHA256SUMS"
+          cd "$RUNNER_TEMP"
+          awk -v file="$archive" '{n=$2; sub(/^\*/, "", n); if (n==file) print $1 "  " file}' rclone-SHA256SUMS > rclone-checksum
+          test "$(wc -l < rclone-checksum)" = 1
+          sha256sum -c rclone-checksum
+          unzip -q "$archive" -d rclone-unpacked
+          install -m 755 "rclone-unpacked/rclone-v$DW_RCLONE_RELEASE-linux-amd64/rclone" "$GITHUB_WORKSPACE/vendor/rclone"
+          "$GITHUB_WORKSPACE/vendor/rclone" version
+      - name: Test polskiego interfejsu, silnika, rclone i FUSE
+        run: npm test
+      - name: Test kompaktowego okna FIX11 (Electron)
+        run: xvfb-run -a timeout 40s ./node_modules/.bin/electron test/test-dashboard-layout.js --disable-gpu
+      - name: Uruchomienie interfejsu Electron (bez klucza i logowania)
+        shell: bash
+        run: |
+          test ! -f src/chave-api.dat
+          export XDG_CONFIG_HOME="$(mktemp -d)"
+          export XDG_CACHE_HOME="$(mktemp -d)"
+          export TELEDISCO_SHOT="$RUNNER_TEMP/teledisco-mx-smoke.png"
+          xvfb-run -a timeout 40s ./node_modules/.bin/electron . --disable-gpu
+          test -s "$TELEDISCO_SHOT"
+      - name: Kontrola braku osadzonego klucza API
+        run: test ! -f src/chave-api.dat
+      - name: Kompilacja DEB i AppImage
+        run: npm run dist
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Weryfikacja pakietów i sumy kontrolne
+        shell: bash
+        run: |
+          set -euo pipefail
+          deb=dist/TeleDisco-DW1-PL-FIX11-MX-Linux-x64.deb
+          appimage=dist/TeleDisco-DW1-PL-FIX11-MX-Linux-x64.AppImage
+          test -s "$deb" && test -s "$appimage"
+          test -x dist/linux-unpacked/resources/vendor/rclone
+          dpkg-deb -f "$deb" Architecture | grep -Fx amd64
+          dpkg-deb -f "$deb" Depends | grep -F fuse3
+          node -e 'import("@electron/asar").then(m=>{const list=m.listPackage||m.default?.listPackage; if(list("dist/linux-unpacked/resources/app.asar").some(p=>String(p).endsWith("chave-api.dat")))throw Error("Publiczny pakiet zawiera klucz API"); console.log("Pakiet bez osadzonego klucza API: OK");}).catch(e=>{console.error(e.message);process.exit(1);});'
+          # Confirm both final formats contain the same ASAR and executable rclone.
+          dpkg-deb -x "$deb" "$RUNNER_TEMP/deb-check"
+          deb_asar="$(find "$RUNNER_TEMP/deb-check" -name app.asar -print -quit)"
+          test -n "$deb_asar"
+          cmp "$deb_asar" dist/linux-unpacked/resources/app.asar
+          test -x "$(dirname "$deb_asar")/vendor/rclone"
+          chmod +x "$appimage"
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/$appimage" --appimage-extract >/dev/null)
+          image_asar="$(find "$RUNNER_TEMP/squashfs-root" -name app.asar -print -quit)"
+          test -n "$image_asar"
+          cmp "$image_asar" dist/linux-unpacked/resources/app.asar
+          test -x "$(dirname "$image_asar")/vendor/rclone"
+          mkdir -p artifacts
+          cp "$deb" artifacts/TeleDisco-DW1-PL-FIX11-MX-Linux-x64-PUBLIC.deb
+          cp "$appimage" artifacts/TeleDisco-DW1-PL-FIX11-MX-Linux-x64-PUBLIC.AppImage
+          cp LICENCA.txt artifacts/
+          (cd artifacts && sha256sum *.deb *.AppImage > SHA256SUMS.txt)
+      - name: Udostępnienie publicznej kompilacji MX
+        uses: actions/upload-artifact@v4
+        with:
+          name: TeleDisco-DW1-PL-FIX11-MX-Linux-x64-PUBLIC
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 14
+  release:
+    needs: [windows, mx]
+    if: github.repository == 'dariuszby-arch/teledisco-dw' && github.event.repository.private == false
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: TeleDisco-DW1-PL-FIX11-Windows-x64-PUBLIC
+          path: windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: TeleDisco-DW1-PL-FIX11-MX-Linux-x64-PUBLIC
+          path: mx
+      - name: Publikacja stabilnego wydania bez prywatnych danych API
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: dw1-pl-fix11
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'dariuszby-arch/teledisco-dw'
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = false
+          (cd windows && sha256sum -c SHA256SUMS.txt)
+          (cd mx && sha256sum -c SHA256SUMS.txt)
+          mkdir -p release
+          cp windows/TeleDisco-DW1-PL-FIX11-Windows-x64-{Portable,Setup}-PUBLIC.exe release/
+          cp mx/TeleDisco-DW1-PL-FIX11-MX-Linux-x64-PUBLIC.{deb,AppImage} release/
+          cp windows/LICENCA.txt release/
+          (cd release && sha256sum *.exe *.deb *.AppImage > SHA256SUMS.txt)
+          gh release create "$RELEASE_TAG" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "TeleDisco DW1 PL FIX11 – Stable (Windows i MX Linux)" --notes-file RELEASE-FIX11.md --draft
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest

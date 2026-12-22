@@ -1,26 +1,58 @@
-# TeleDisco DW1 PL FIX4 — Windows
+# TeleDisco DW1 PL FIX11 — wydanie stabilne
 
-Nieoficjalna polska wersja programu Xerife TeleDisco 0.10.0, autor: Xerife Tech. Zachowano oryginalną licencję, autorstwo oraz format danych. Nie jest to oficjalne wydanie autora.
+Polska, nieoficjalna rozbudowa Xerife TeleDisco 0.10.0 (autor: Xerife Tech). Windows x64 i MX Linux x64. Oryginalna licencja: `LICENCA.txt`; oryginalna dokumentacja: `LEIA-ME.md`.
 
-## Przesyłanie plików
+## Co zmieniono w FIX11
 
-- **Z pamięcią podręczną na dysku (zalecane)** — rclone `full`, jak w Xerife 0.9.2.
-- **Pamięć podręczna tylko zapisu** — rclone `writes`. Zapisy są buforowane lokalnie i przesyłane w tle; zwykłe odczyty nie trafiają do pamięci podręcznej rclone.
-- Oba tryby wymagają wolnego miejsca na zapisywane pliki. Osobna pamięć miniatur działa zgodnie z jej ustawieniami.
-- Zachowano identyfikator ustawienia `direto`, który w FIX3 oznacza tryb `writes`, zamiast wcześniejszego trybu bez pamięci podręcznej.
+- Klasyczny upload GramJS: 8 równoległych fragmentów pliku, 2 równoległe transfery. Użytkownik potwierdził znaczną poprawę szybkości pod Windows względem FIX10; nie ustalono liczbowego przyspieszenia.
+- Pełna pamięć podręczna VFS (`full`) domyślnie, także na MX Linux; alternatywa `writes`. Identyfikator `direto` pozostaje zgodny z dotychczasową konfiguracją.
+- Przygotowanie fragmentów w lokalnych plikach tymczasowych; przy włączonym szyfrowaniu są szyfrowane przed zapisaniem. Pliki tymczasowe są sprzątane po wysłaniu, błędzie lub anulowaniu; potrzeba dodatkowego miejsca na dysku.
+- Zachowano format indeksu, nazwy kanałów, szyfrowanie AES-256-CTR, logowanie QR/telefon, synchronizację, kontrolę indeksu i kompaktowy interfejs. Aktywny kosz usunięto; starsze wpisy kosza pozostają chronione i dostępne warunkowo w odzyskiwaniu danych.
+- Testy automatyczne Windows i MX Linux przeszły pomyślnie w prywatnym CI. Test szybkości na rzeczywistym łączu MX Linux nie został jeszcze potwierdzony.
 
-Poczekaj na zakończenie wysyłania do Telegrama przed zmianą trybu lub zamknięciem programu. Przechowuj ważne pliki także w niezależnej kopii zapasowej.
+## Pobieranie i instalacja
 
-## Kontrola indeksu (FIX4)
+[Strona stabilnego wydania FIX11](https://github.com/dariuszby-arch/teledisco-dw/releases/tag/dw1-pl-fix11)
 
-W zakładce Dysk wybierz **Sprawdź i zaktualizuj indeks plików**. Zakończ kopiowanie przed uruchomieniem kontroli. Nie trzeba zaznaczać rozmów. Program sprawdza istniejące odnośniki w głównym kanale TeleDisco, własnych kanałach folderów i zapisanych wiadomościach. Zewnętrzne rozmowy i niepewne odnośniki są pomijane. Potwierdza brak wiadomości dwukrotnie i dopiero po poprawnym zakończeniu całej kontroli usuwa nieaktualne wpisy z indeksu. Nie kasuje plików z Telegrama. Przed zmianą zapisuje lokalną kopię `indice-przed-kontrola-*.json` w folderze danych. Błąd sieci, limit Telegrama (FLOOD), brak dostępu lub zmiana indeksu w trakcie kontroli wstrzymuje czyszczenie.
+**Publiczne pliki z końcówką PUBLIC nie zawierają prywatnych danych Telegram API.** Przed pierwszym uruchomieniem potrzebujesz własnych `api_id` i `api_hash`, które można uzyskać w [my.telegram.org](https://my.telegram.org) (API development tools). Nie publikuj tych wartości ani zapisanej sesji. Program obsługuje zmienne środowiskowe `TELEDISCO_API_ID` i `TELEDISCO_API_HASH`. Po ich podaniu użyj QR lub numeru telefonu. W przypadku ponownego uruchomienia bez osadzonego klucza podaj je ponownie. Nie trzeba zmieniać danych programu ani indeksu.
 
-Licznik pokazuje logiczny rozmiar plików w indeksie, nie rzeczywiste zużycie przestrzeni na serwerze Telegrama. Kontrola nie opróżnia pamięci podręcznej ani nie odzyskuje miejsca na dysku fizycznym.
+### Windows x64
 
-## Budowanie
+- `TeleDisco-DW1-PL-FIX11-Windows-x64-Setup-PUBLIC.exe` — instalator z WinFsp.
+- `TeleDisco-DW1-PL-FIX11-Windows-x64-Portable-PUBLIC.exe` — wersja przenośna.
 
-Wersje Windows są pakowane jako instalator i wersja przenośna. Kompilację z danymi Telegram API należy wykonywać wyłącznie w prywatnym repozytorium i nie udostępniać osadzonych danych API.
+Przykład uruchomienia wersji Portable z PowerShell w katalogu pobranego pliku (podaj własne wartości po wyświetleniu pytania):
+```powershell
+$env:TELEDISCO_API_ID = Read-Host "API ID"
+$env:TELEDISCO_API_HASH = Read-Host "API hash"
+& ".\TeleDisco-DW1-PL-FIX11-Windows-x64-Portable-PUBLIC.exe"
+```
+W wersji zainstalowanej uruchom z tego samego środowiska plik wykonywalny aplikacji. Zakończ poprzednią instancję przed otwarciem nowej.
 
-## Autorstwo i licencja
+### MX Linux x64
 
-Oryginalny autor: Xerife Tech. Licencję zachowano w pliku `LICENCA.txt`. Oryginalna dokumentacja pozostaje w pliku `LEIA-ME.md`. Polska lokalizacja, modyfikacje ustawień oraz testy: TeleDisco DW.
+```sh
+sudo apt install ./TeleDisco-DW1-PL-FIX11-MX-Linux-x64-PUBLIC.deb
+```
+Pakiet zawiera rclone; APT instaluje potrzebne biblioteki i fuse3. Dla AppImage można zainstalować pakiety fuse3 i libfuse2, jeśli ich brakuje. Przykład uruchomienia AppImage:
+```bash
+read -r -p "API ID: " TELEDISCO_API_ID
+read -r -s -p "API hash: " TELEDISCO_API_HASH; echo
+export TELEDISCO_API_ID TELEDISCO_API_HASH
+chmod +x TeleDisco-DW1-PL-FIX11-MX-Linux-x64-PUBLIC.AppImage
+./TeleDisco-DW1-PL-FIX11-MX-Linux-x64-PUBLIC.AppImage
+```
+Po instalacji DEB zamiast AppImage uruchom polecenie `teledisco-dw` z tego samego terminala. Program montuje dysk w pustym katalogu `~/TeleDisco`. Nie uruchamiaj go jako root.
+
+## Wskazówki
+
+Poczekaj na zakończenie wysyłania przed zamknięciem programu, zmianą pamięci podręcznej lub odmontowaniem dysku. Przechowuj ważne pliki również w niezależnej kopii zapasowej. Kontrola indeksu usuwa potwierdzone nieaktualne odnośniki, a nie wiadomości Telegrama; licznik zajętości pokazuje logiczny rozmiar plików w indeksie.
+
+Przed instalacją możesz porównać sumy SHA-256 z plikiem `SHA256SUMS.txt`.
+
+## Kod źródłowy
+
+- [Windows — stabilna gałąź main](https://github.com/dariuszby-arch/teledisco-dw/tree/main) (sprawdzony kod: [cd5d7ab](https://github.com/dariuszby-arch/teledisco-dw/tree/cd5d7ab40757f369a603c9425877e5e77306264d)).
+- [MX Linux — stabilna gałąź dw1-mx-linux](https://github.com/dariuszby-arch/teledisco-dw/tree/dw1-mx-linux) (sprawdzony kod: [a2b299b](https://github.com/dariuszby-arch/teledisco-dw/tree/a2b299b2ab75cbe44e7090d6e9e559709cc82afc)).
+
+Prywatną kompilację z danymi API należy przechowywać wyłącznie w prywatnym repozytorium: klucze osadzone w pliku wykonywalnym mogą zostać odzyskane. Publiczne pakiety są budowane z tego samego kodu aplikacji bez osadzania kluczy.
