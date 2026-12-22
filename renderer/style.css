@@ -25,6 +25,12 @@ footer b { color: var(--texto); }
 
 main { flex: 1; overflow: auto; padding: clamp(16px, 3vw, 36px); position: relative; }
 .tela { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+/* FIX10: compact main dashboard; audit messages stay on the same row. */
+#telaUnidade { gap: 12px; }
+.index-audit-toolbar { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.index-audit-toolbar #btVerificarIndice { flex: 0 0 auto; max-width: 100%; padding: 7px 12px; font-size: 13px; }
+#indexAuditStatus { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
 h1 { margin: 0; font-size: clamp(22px, 2.6vw, 30px); }
 h2 { margin: 0 0 10px; font-size: 16px; color: var(--ciano); }
 .sub { color: var(--suave); margin: 0; }

@@ -88,12 +88,19 @@ function render(s) {
   $('nUso').textContent = fmt(s.stats.bytes);
   const audit = s.indexAudit;
   $('btVerificarIndice').disabled = !!audit?.running || !!s.sync?.rodando;
-  if (audit?.running) $('indexAuditStatus').textContent = `Sprawdzanie wiadomości: ${audit.checked || 0} / ${audit.total || 0}…`;
-  else if (audit?.error) $('indexAuditStatus').textContent = audit.error;
+  const auditStatus = $('indexAuditStatus');
+  let auditText = '', auditDetail = '';
+  if (audit?.running) auditText = `Sprawdzanie: ${audit.checked || 0} / ${audit.total || 0}…`;
+  else if (audit?.error) { auditText = 'Błąd kontroli'; auditDetail = audit.error; }
   else if (audit?.result) {
     const r = audit.result;
-    $('indexAuditStatus').textContent = `Sprawdzono pliki: ${r.checkedFiles}. Usunięto nieaktualne wpisy: ${r.removedFiles} (${fmt(r.removedBytes)}). Pominięto pliki z obcych rozmów lub niepewnymi odnośnikami: ${r.skippedFiles}.` + (r.backup ? ' Utworzono kopię indeksu.' : '');
+    auditText = `Sprawdzono: ${r.checkedFiles} · usunięto: ${r.removedFiles} · pominięto: ${r.skippedFiles}`;
+    auditDetail = `Sprawdzono pliki: ${r.checkedFiles}. Usunięto nieaktualne wpisy: ${r.removedFiles} (${fmt(r.removedBytes)}). Pominięto pliki z obcych rozmów lub niepewnymi odnośnikami: ${r.skippedFiles}.` + (r.backup ? ' Utworzono kopię indeksu.' : '');
   }
+  auditStatus.textContent = auditText;
+  auditStatus.title = auditDetail || auditText;
+  auditStatus.classList.toggle('oculto', !auditText);
+
   $('nModo').textContent = m ? (m.mode === 'rclone' ? 'Pełny' : 'Natywny') : '—';
   $('avisoWinfsp').classList.toggle('oculto', s.winfsp);
   if (s.channel) $('nomeCanal').textContent = s.channel.title;
