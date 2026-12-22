@@ -19,7 +19,8 @@ const ref={type:'channel',id:'123',hash:'456'};
     findLatestIndex:async id=>latest ? {msgId:latest,igual:id===latest} : null,
     verifyIndexAccess:async r=>assert.equal(r.id,'123'),
     verifyIndexMessages:async (r,ids)=>new Map(ids.map(id=>[id,present])),
-    backupIndex:async()=>{if(fail)throw Error('offline');latest=99;return latest;},
+    backupIndex:async()=>{if(fail)throw Error('offline');latest=(latest||98)+1;return latest;},
+    confirmIndexBackup:async (id,json)=>{assert.equal(id,latest);assert.equal(json.app,'xerife-teledisco');},
     deleteMessages:async ids=>{count+=ids.length;},
   };
   e.server=new DriveServer({index:e.index,storage:e.tg});
@@ -37,6 +38,15 @@ const ref={type:'channel',id:'123',hash:'456'};
   assert.equal(result.deleted,0);assert.equal(count,0,'shared messages must never be deleted');
   const id3=e.index.trash('/A/shared');
   assert.equal((await e.purgeTrash(id3)).deleted,1);assert.equal(count,1);
+  e.index.mkdirp('/A/nested');
+  e.index.putFile('/A/nested/x',{size:9,parts:[{msgId:4,size:9,chat:ref,dono:true}]});
+  e.index.putFile('/A/nested/y',{size:9,parts:[{msgId:5,size:9,chat:ref,dono:true}]});
+  const x=e.index.trash('/A/nested/x'), y=e.index.trash('/A/nested/y'), folder=e.index.trash('/A/nested');
+  await e.restoreTrashMany([x,folder]);
+  assert(e.index.get('/A/nested/x'));
+  const x2=e.index.trash('/A/nested/x');
+  const r=await e.purgeTrashMany([x2,y]);
+  assert.equal(r.elements,2);assert.equal(r.deleted,2);assert.equal(count,3);
   e.index.saveNow();
   console.log('OK: FIX6 weryfikacja kosza, błędy zapisu, potwierdzenie indeksu i ochrona wspólnych wiadomości');
 })().catch(err=>{console.error(err);process.exitCode=1;}).finally(()=>{fs.rmSync(dir,{recursive:true,force:true});});

@@ -53,7 +53,7 @@ function merge(base, local, remote) {
 }
 function summary(meta) {
   return trashEntries(meta).sort((a,b)=>b.at-a.at).map(e => ({
-    id:e.id, path:e.path, at:e.at, files:e.nodes.filter(n=>n.type==='file').length,
+    id:e.id, path:e.path, type:e.nodes.find(n=>n.path===e.path)?.type||'file', at:e.at, files:e.nodes.filter(n=>n.type==='file').length,
     bytes:e.nodes.reduce((v,n)=>v+(n.type==='file' ? n.size || 0 : 0),0),
   }));
 }

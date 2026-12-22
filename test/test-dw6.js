@@ -67,6 +67,21 @@ const request=(srv,method,p,headers={})=>new Promise((resolve,reject)=>{
   assert.equal(deleted.length,0);
   reloaded.saveNow();
   i.saveNow();
+  // A file manager often deletes children individually, then the directory.
+  const nested=mk('nested');nested.mkdirp('/A/sub/deeper');
+  nested.putFile('/A/sub/deeper/test.exe',{size:9,parts:[part(20)]});
+  const fileId=nested.trash('/A/sub/deeper/test.exe');
+  const innerId=nested.trash('/A/sub/deeper');
+  const parentId=nested.trash('/A/sub');
+  nested.restoreTrash(fileId);
+  assert(nested.get('/A/sub/deeper/test.exe'),'missing parents recreated');
+  nested.restoreTrashMany([parentId,innerId]);
+  assert.equal(dw.summary(nested.meta).length,0,'directory entries restore over recreated containers');
+  nested.trash('/A/sub/deeper/test.exe');nested.trash('/A/sub/deeper');nested.trash('/A/sub');
+  const entries=dw.summary(nested.meta);
+  assert.equal(nested.forgetTrashMany(entries.map(e=>e.id)).length,3);
+  assert.equal(dw.summary(nested.meta).length,0);
+  nested.saveNow();
   // Old messages in source channels: suppressed after relocation/failed physical deletion.
   const j=mk('import'); j.mkdirp('/A');j.mkdirp('/B');
   j.meta.pastas={ '/a':{path:'/A',title:'A',ref,lastId:0}, '/b':{path:'/B',title:'B',ref:ref2,lastId:0} };

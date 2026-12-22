@@ -122,27 +122,114 @@ function render(s) {
 }
 
 let trashRendered = '';
+let trashItems=[], trashFolder='', trashPage=0, trashSort='at', trashDescending=true, trashBusy=false;
+const trashSelected=new Set(), TRASH_PAGE_SIZE=150;
+const pathName=p=>p.split('/').filter(Boolean).pop()||p;
+const pathParent=p=>p.slice(0,p.lastIndexOf('/'))||'/';
+const under=(p,root)=>!root||root==='/'||p===root||p.startsWith(root+'/');
 function renderTrash(items) {
   const snapshot=JSON.stringify(items);
   if(snapshot===trashRendered)return;
-  trashRendered=snapshot;
-  $('trashStats').textContent=items.length+' elementów • '+fmt(items.reduce((a,e)=>a+e.bytes,0));
-  const list=$('trashList'); list.replaceChildren();
-  if(!items.length){list.textContent='Kosz jest pusty.';return;}
-  for(const entry of items){
-    const row=document.createElement('div'); row.className='dw-trash-row';
-    const title=document.createElement('div'); title.textContent=entry.path; title.title=entry.path;
-    const desc=document.createElement('small'); desc.textContent=new Date(entry.at).toLocaleString('pl-PL')+' • '+entry.files+' plików • '+fmt(entry.bytes);
-    const actions=document.createElement('div'); actions.className='acoes';
-    const restore=document.createElement('button'); restore.className='sec';restore.textContent='Przywróć';
-    restore.onclick=async()=>{if(await chamar(restore,'restoreTrash',entry.id))toast('Przywrócono. Odśwież folder dysku.');};
-    const purge=document.createElement('button');purge.className='sec';purge.textContent='Usuń trwale';
-    purge.onclick=async()=>{if(!confirm('Usunąć trwale z kosza: '+entry.path+'? Własne nieużywane wiadomości zostaną usunięte z Telegrama. Importowane i współdzielone wiadomości pozostaną. Upewnij się, że pozostałe komputery mają FIX6.'))return;
-      const r=await chamar(purge,'purgeTrash',entry.id);if(r)toast(r.errors?'Usunięto wpis kosza, ale nie wszystkie wiadomości udało się usunąć.':'Usunięto element z kosza. Wiadomości usunięte: '+r.deleted,!!r.errors);
-    };
-    actions.append(restore,purge);row.append(title,desc,actions);list.append(row);
-  }
+  trashRendered=snapshot;trashItems=items;
+  const ids=new Set(items.map(x=>x.id));
+  for(const id of trashSelected)if(!ids.has(id))trashSelected.delete(id);
+  drawTrash();
 }
+function trashFiltered(){
+  const q=$('trashSearch').value.toLocaleLowerCase('pl-PL').trim();
+  return trashItems.filter(e=>under(e.path,trashFolder)&&(!q||e.path.toLocaleLowerCase('pl-PL').includes(q))).sort((a,b)=>{
+    const x=trashSort==='name'?pathName(a.path):a[trashSort], y=trashSort==='name'?pathName(b.path):b[trashSort];
+    const c=typeof x==='number'?x-y:String(x).localeCompare(String(y),'pl',{numeric:true});
+    return (trashDescending?-c:c)||a.path.localeCompare(b.path,'pl',{numeric:true});
+  });
+}
+function trashControls(filtered,page){
+  const n=trashSelected.size;
+  $('trashRestore').disabled=trashBusy||!n;$('trashDelete').disabled=trashBusy||!n;$('trashEmpty').disabled=trashBusy||!trashItems.length;
+  $('trashSelectResults').disabled=trashBusy||!filtered.length;$('trashClearSelection').disabled=trashBusy||!n;
+  const pg=$('trashSelectPage');pg.disabled=trashBusy||!page.length;pg.checked=!!page.length&&page.every(e=>trashSelected.has(e.id));pg.indeterminate=page.some(e=>trashSelected.has(e.id))&&!pg.checked;
+  $('trashStats').textContent=trashItems.length.toLocaleString('pl-PL')+' elementów w koszu • '+fmt(trashItems.reduce((sum,e)=>sum+e.bytes,0))+' • zaznaczono: '+n;
+}
+function drawTrash(){
+  const folders=new Map();
+  for(const e of trashItems){
+    let p=e.type==='dir'?e.path:pathParent(e.path);
+    while(p&&p!=='/'){folders.set(p,(folders.get(p)||0)+1);p=pathParent(p);}
+  }
+  if(trashFolder&&!folders.has(trashFolder))trashFolder='';
+  const left=$('trashFolders');left.replaceChildren();
+  const addFolder=(p,label,count,depth)=>{
+    const b=document.createElement('button');b.type='button';b.className='trash-folder'+(trashFolder===p?' active':'');b.title=p||'Wszystkie elementy';
+    b.style.paddingLeft=(8+Math.min(depth,8)*12)+'px';
+    const name=document.createElement('span');name.textContent=label;const n=document.createElement('small');n.textContent=count;
+    b.append(name,n);b.onclick=()=>{trashFolder=p;trashPage=0;drawTrash();};left.append(b);
+  };
+  addFolder('','Wszystkie elementy',trashItems.length,0);
+  for(const p of [...folders.keys()].sort((a,b)=>a.localeCompare(b,'pl',{numeric:true})))addFolder(p,'▸ '+pathName(p),folders.get(p),p.split('/').filter(Boolean).length);
+  $('trashLocation').textContent=trashFolder||'Wszystkie elementy';
+  const filtered=trashFiltered(), pages=Math.max(1,Math.ceil(filtered.length/TRASH_PAGE_SIZE));
+  trashPage=Math.min(trashPage,pages-1);
+  const page=filtered.slice(trashPage*TRASH_PAGE_SIZE,(trashPage+1)*TRASH_PAGE_SIZE);
+  $('trashPageInfo').textContent=filtered.length+' wyników • '+(trashPage+1)+' / '+pages;
+  $('trashPrev').disabled=trashPage===0;$('trashNext').disabled=trashPage===pages-1;
+  for(const b of document.querySelectorAll('[data-trash-sort]')){
+    const name={name:'Nazwa',path:'Katalog',bytes:'Rozmiar',at:'Usunięto'}[b.dataset.trashSort];
+    b.textContent=name+(b.dataset.trashSort===trashSort?(trashDescending?' ▼':' ▲'):'');
+  }
+  const body=$('trashList');body.replaceChildren();
+  if(!page.length){const tr=document.createElement('tr');const td=document.createElement('td');td.colSpan=6;td.textContent=trashItems.length?'Brak wyników.':'Kosz jest pusty.';td.className='trash-empty';tr.append(td);body.append(tr);}
+  for(const e of page){
+    const tr=document.createElement('tr');tr.classList.toggle('selected',trashSelected.has(e.id));
+    const cell=(value,cls)=>{const td=document.createElement('td');td.textContent=value;td.title=value;if(cls)td.className=cls;tr.append(td);return td;};
+    const check=document.createElement('input');check.type='checkbox';check.checked=trashSelected.has(e.id);check.disabled=trashBusy;check.setAttribute('aria-label','Zaznacz '+e.path);
+    check.onchange=()=>{if(check.checked)trashSelected.add(e.id);else trashSelected.delete(e.id);tr.classList.toggle('selected',check.checked);trashControls(filtered,page);};
+    cell('','trash-check').append(check);
+    const name=cell((e.type==='dir'?'▸ ':'')+pathName(e.path),'trash-name');
+    if(e.type==='dir'){name.title='Dwuklik: pokaż zawartość folderu';name.classList.add('trash-open');tr.ondblclick=()=>showTrashContents(e);}
+    cell(pathParent(e.path),'trash-path');cell(fmt(e.bytes),'trash-size');cell(new Date(e.at).toLocaleString('pl-PL'),'trash-date');cell(String(e.files),'trash-count');
+    tr.onclick=event=>{if(trashBusy||event.target===check)return;check.checked=!check.checked;check.onchange();};
+    body.append(tr);
+  }
+  trashControls(filtered,page);
+}
+async function showTrashContents(e){
+  const content=await chamar(null,'trashContents',e.id);
+  if(!content)return;
+  $('trashDetailsTitle').textContent=e.path+' — zawartość';
+  $('trashDetailsList').textContent=content.map(n=>(n.type==='dir'?'[Katalog] ':'')+n.path+(n.type==='file'?' · '+fmt(n.size):'')).join('\n');
+  $('trashDetails').classList.remove('oculto');
+}
+$('trashCloseDetails').onclick=()=>$('trashDetails').classList.add('oculto');
+$('trashSearch').oninput=()=>{trashPage=0;drawTrash();};
+$('trashPrev').onclick=()=>{trashPage=Math.max(0,trashPage-1);drawTrash();};
+$('trashNext').onclick=()=>{trashPage++;drawTrash();};
+$('trashSelectPage').onchange=()=>{
+ const page=trashFiltered().slice(trashPage*TRASH_PAGE_SIZE,(trashPage+1)*TRASH_PAGE_SIZE);
+ for(const e of page)if($('trashSelectPage').checked)trashSelected.add(e.id);else trashSelected.delete(e.id);
+ drawTrash();
+};
+$('trashSelectResults').onclick=()=>{for(const e of trashFiltered())trashSelected.add(e.id);drawTrash();};
+$('trashClearSelection').onclick=()=>{trashSelected.clear();drawTrash();};
+for(const b of document.querySelectorAll('[data-trash-sort]'))b.onclick=()=>{const key=b.dataset.trashSort;trashDescending=key===trashSort?!trashDescending:key==='at'||key==='bytes';trashSort=key;trashPage=0;drawTrash();};
+async function trashAction(restore,all){
+  if(trashBusy)return;
+  const ids=all?trashItems.map(e=>e.id):[...trashSelected];
+  if(!ids.length)return;
+  if(!restore&&!confirm((all?'Opróżnić cały kosz?':'Usunąć trwale zaznaczone elementy?')+'\nLiczba elementów: '+ids.length+'\nNieużywane własne wiadomości zostaną usunięte z Telegrama. Współdzielone i importowane wiadomości pozostaną.'))return;
+  trashBusy=true;drawTrash();$('trashStatus').textContent=restore?'Przywracanie elementów…':'Zapisywanie indeksu i usuwanie nieużywanych wiadomości…';
+  try{
+    const r=await api[restore?'restoreTrashMany':'purgeTrashMany'](ids);
+    if(!r.ok){$('trashStatus').textContent=r.error;toast(r.error,true);return;}
+    const v=r.data;
+    const message=restore?'Przywrócono '+v.length+' elementów. Odśwież katalog dysku.':('Usunięto z kosza '+v.elements+' elementów; wiadomości usunięte: '+v.deleted+(v.errors?'. Niektóre wiadomości mogą pozostać w Telegramie.':'.'));
+    $('trashStatus').textContent=message;toast(message,!!v?.errors);for(const id of ids)trashSelected.delete(id);
+    $('trashDetails').classList.add('oculto');
+  }catch(e){$('trashStatus').textContent=e.message;toast(e.message,true);}
+  finally{trashBusy=false;drawTrash();}
+}
+$('trashRestore').onclick=()=>trashAction(true,false);
+$('trashDelete').onclick=()=>trashAction(false,false);
+$('trashEmpty').onclick=()=>trashAction(false,true);
 $('btDuplicates').onclick=async()=>{const groups=await chamar($('btDuplicates'),'findDuplicates');if(groups){const format=g=>g.length?g.map((x,i)=>'Grupa '+(i+1)+':\n'+x.join('\n')).join('\n\n'):'Brak';$('duplicateResults').textContent='Identyczne odnośniki Telegrama:\n'+format(groups.confirmed)+'\n\nMożliwe duplikaty (tylko nazwa i rozmiar):\n'+format(groups.candidates);}};
 
 // ---------- eventos ----------

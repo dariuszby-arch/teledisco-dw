@@ -259,30 +259,63 @@ class IndexStore {
     return id;
   }
 
-  restoreTrash(id) {
-    const e = this.meta.dw6?.trash?.[id];
-    if (!e || e.status !== 'trash' || !Array.isArray(e.nodes)) throw new Error('Nie znaleziono elementu kosza.');
-    const parent = this.get(parentOf(e.path));
-    if (!parent || parent.type !== 'dir') throw new Error('Odtwórz najpierw folder nadrzędny: ' + parentOf(e.path));
-    if (e.nodes.some(n => this.get(n.path))) throw new Error('Istnieje już element o tej nazwie. Zmień jego nazwę przed odzyskaniem.');
-    for (const n of e.nodes.slice().sort((a,b)=>a.path.length-b.path.length)) {
-      const copy=dw.clone(n);
-      this._insert(copy); dw.record(this.meta, copy, false);
+  restoreTrash(id) { return this.restoreTrashMany([id])[0]; }
+
+  restoreTrashMany(ids) {
+    const entries = [...new Set(ids)].map(id => {
+      const e=this.meta.dw6?.trash?.[id];
+      if (!e || e.status !== 'trash' || !Array.isArray(e.nodes)) throw new Error('Element kosza już się zmienił.');
+      return e;
+    });
+    // Plan all changes before inserting any nodes. Missing parent directories are recreated.
+    // Two deleted directory entries can merge, but never overwrite an active file.
+    const plan=new Map();
+    const addDir=p=>{
+      if(p==='/')return;
+      addDir(parentOf(p));
+      const key=keyOf(p), old=plan.get(key)||this.get(p);
+      if(old){if(old.type!=='dir')throw new Error('Plik blokuje przywracanie katalogu: '+p);return;}
+      plan.set(key,{path:norm(p),type:'dir',mtime:Date.now(),ctime:Date.now()});
+    };
+    for(const entry of entries)for(const n of entry.nodes.slice().sort((x,y)=>x.path.length-y.path.length)){
+      if(n.path==='/')throw new Error('Nie można przywrócić katalogu głównego.');
+      addDir(parentOf(n.path));
+      const k=keyOf(n.path), old=plan.get(k)||this.get(n.path);
+      if(old){
+        if(old.type==='dir' && n.type==='dir')continue;
+        throw new Error('Istnieje już element o tej nazwie: '+n.path+'. Zmień jego nazwę lub przywróć wersje osobno.');
+      }
+      plan.set(k,dw.clone(n));
     }
-    const p=e.path;
-    dw.data(this.meta).trash[id] = { id, path:p, at: Math.max(Date.now(),e.at+1), status:'restored' };
-    this.changed(); this.saveNow();
-    return p;
+    for(const n of [...plan.values()].sort((x,y)=>x.path.length-y.path.length)){
+      this._insert(n);dw.record(this.meta,n,false);
+    }
+    const paths=[];
+    for(const e of entries){
+      paths.push(e.path);
+      dw.data(this.meta).trash[e.id]={id:e.id,path:e.path,at:Math.max(Date.now(),e.at+1),status:'restored'};
+    }
+    this.changed();this.saveNow();
+    return paths;
   }
 
-  forgetTrash(id) {
-    const e = this.meta.dw6?.trash?.[id];
-    if (!e || e.status !== 'trash' || !Array.isArray(e.nodes)) throw new Error('Nie znaleziono elementu kosza.');
-    const parts = e.nodes.flatMap(n=>n.parts || []);
-    dw.retire(this.meta, parts);
-    dw.data(this.meta).trash[id] = { id, path:e.path, at:Math.max(Date.now(),e.at+1), status:'purged' };
-    this.changed(); this.saveNow();
-    return { path:e.path, parts };
+  forgetTrash(id) { return this.forgetTrashMany([id])[0]; }
+
+  forgetTrashMany(ids) {
+    const entries=[...new Set(ids)].map(id=>{
+      const e=this.meta.dw6?.trash?.[id];
+      if(!e||e.status!=='trash'||!Array.isArray(e.nodes))throw new Error('Element kosza już się zmienił.');
+      return e;
+    });
+    const removed=[];
+    for(const e of entries){
+      const parts=e.nodes.flatMap(n=>n.parts||[]);
+      dw.retire(this.meta,parts);
+      dw.data(this.meta).trash[e.id]={id:e.id,path:e.path,at:Math.max(Date.now(),e.at+1),status:'purged'};
+      removed.push({path:e.path,parts});
+    }
+    this.changed();this.saveNow();
+    return removed;
   }
 
   stats() {

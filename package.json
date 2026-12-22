@@ -45,7 +45,7 @@
       "icon": "assets/icon.png",
       "category": "Utility",
       "executableName": "teledisco-dw",
-      "artifactName": "TeleDisco-DW1-PL-FIX6-MX-Linux-x64.${ext}",
+      "artifactName": "TeleDisco-DW1-PL-FIX7-MX-Linux-x64.${ext}",
       "desktop": {
         "entry": {
           "Name": "TeleDisco DW",
