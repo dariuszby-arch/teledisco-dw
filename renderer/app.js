@@ -70,7 +70,7 @@ function render(s) {
   $('disco').classList.toggle('montado', !!m);
   $('discoTitulo').textContent = m ? 'TeleDisco DW — zamontowany' : 'TeleDisco DW';
   $('discoSub').textContent = m ? 'Zamontowany — otwórz w Thunarze jak zwykły dysk' : (logado ? 'Gotowy do zamontowania' : 'Rozłączony');
-  $('discoUso').textContent = `${fmt(s.stats.bytes)} zajęte · przestrzeń bez ustalonego limitu`;
+  $('discoUso').textContent = `${fmt(s.stats.bytes)} w indeksie · nie jest to zajętość serwera Telegrama`;
   $('btMontar').classList.toggle('oculto', !!m);
   $('btAbrir').classList.toggle('oculto', !m);
   $('btDesmontar').classList.toggle('oculto', !m);
@@ -78,6 +78,14 @@ function render(s) {
   $('nArq').textContent = s.stats.files.toLocaleString('pl-PL');
   $('nPastas').textContent = s.stats.dirs.toLocaleString('pl-PL');
   $('nUso').textContent = fmt(s.stats.bytes);
+  const audit = s.indexAudit;
+  $('btVerificarIndice').disabled = !!audit?.running || !!s.sync?.rodando;
+  if (audit?.running) $('indexAuditStatus').textContent = `Sprawdzanie wiadomości: ${audit.checked || 0} / ${audit.total || 0}…`;
+  else if (audit?.error) $('indexAuditStatus').textContent = audit.error;
+  else if (audit?.result) {
+    const r = audit.result;
+    $('indexAuditStatus').textContent = `Sprawdzono pliki: ${r.checkedFiles}. Usunięto nieaktualne wpisy: ${r.removedFiles} (${fmt(r.removedBytes)}). Pominięto pliki z obcych rozmów lub niepewnymi odnośnikami: ${r.skippedFiles}.` + (r.backup ? ' Utworzono kopię indeksu.' : '');
+  }
   $('nModo').textContent = m ? (m.mode === 'rclone' ? 'Pełny' : 'Natywny') : '—';
   $('avisoWinfsp').classList.toggle('oculto', s.fuse);
   if (s.channel) $('nomeCanal').textContent = s.channel.title;
@@ -252,7 +260,7 @@ function renderSync(sy) {
   } else if (sy.ultimo) st.textContent = `Ostatnia synchronizacja: ${quando(sy.ultimo)} · ${sy.marcadas} wybranych rozmów`;
   else st.textContent = sy.marcadas ? `${sy.marcadas} wybranych rozmów. Kliknij Synchronizuj teraz.` : 'Jeszcze nie zsynchronizowano. Wybierz rozmowy i kliknij Synchronizuj teraz.';
   $('syncBarra').classList.toggle('oculto', !sy.rodando);
-  $('btSincronizar').disabled = !!sy.rodando;
+  $('btSincronizar').disabled = !!sy.rodando || !!estado?.indexAudit?.running;
   if (document.activeElement !== $('optSyncAuto')) $('optSyncAuto').checked = sy.auto;
   if (!agendaMexida) {
     $('syncModo').value = sy.modo;
@@ -262,7 +270,7 @@ function renderSync(sy) {
     $('syncHorario').value = sy.horario;
     atualizaAgenda();
   }
-  $('syncProxima').textContent = !sy.auto ? 'Synchronizacja automatyczna wyłączona.' : !sy.marcadas ? 'Wybierz co najmniej jedną rozmowę, aby działała synchronizacja automatyczna.' : sy.proxima ? `Następna synchronizacja: ${quando(Math.max(sy.proxima, Date.now()))}` : '';
+  $('syncProxima').textContent = !sy.auto ? 'Synchronizacja automatyczna wyłączona.' : !sy.marcadas ? 'Nie wybrano rozmów do automatycznego importu. Kontrola indeksu działa niezależnie.' : sy.proxima ? `Następna synchronizacja: ${quando(Math.max(sy.proxima, Date.now()))}` : '';
   desenharPastas(sy.pastas || []);
 }
 let pastasAssin = '';
@@ -329,9 +337,14 @@ $('btSalvarAgenda').onclick = async () => {
   const r = await chamar($('btSalvarAgenda'), 'salvarSync', { conversas: [], auto: $('optSyncAuto').checked, modo: $('syncModo').value, intervaloMin: Number($('syncIntervalo').value), horario: $('syncHorario').value });
   if (r) { agendaMexida = false; toast($('syncModo').value === 'horario' ? `Harmonogram zapisany: codziennie o ${$('syncHorario').value}.` : 'Harmonogram zapisany.'); }
 };
+async function runIndexAudit(button) {
+  const r = await chamar(button, 'verificarIndice');
+  if (r !== null) toast(`Kontrola zakończona. Usunięto nieaktualne wpisy: ${r.removedFiles}.`);
+}
+$('btVerificarIndice').onclick = () => runIndexAudit($('btVerificarIndice'));
 $('btSincronizar').onclick = async () => {
   if (conversas && !(await chamar($('btSincronizar'), 'salvarSync', { conversas: escolha() }))) return;
-  if (conversas && !conversas.some((c) => c.on)) return toast('Wybierz co najmniej jedną rozmowę.', true);
+  if (conversas ? !conversas.some(c => c.on) : !estado?.sync?.marcadas) return runIndexAudit($('btSincronizar'));
   if (await chamar($('btSincronizar'), 'sincronizar')) toast('Synchronizacja... pliki będą pojawiać się w folderze Telegram na dysku.');
 };
 $('btBuscar').onclick = async () => {
