@@ -65,6 +65,28 @@ async function limparCacheAntigo(cacheDir, manter) {
   return r;
 }
 
+// Both supported modes buffer writes; only full also buffers ordinary reads.
+function rcloneCacheArgs(comCache, cacheSizeGB) {
+  return [`--vfs-cache-mode=${comCache === false ? 'writes' : 'full'}`,
+    `--vfs-cache-max-size=${cacheSizeGB || 10}G`, '--vfs-cache-max-age=168h', '--vfs-write-back=3s'];
+}
+
+// Do not remount while writes are queued locally (including before WebDAV PUT starts).
+async function hasPendingWrites(cacheDir) {
+  const d = path.join(cacheDir, 'vfsMeta');
+  let entries;
+  try { entries = await fs.promises.readdir(d, { withFileTypes: true, recursive: true }); }
+  catch (e) { return e.code !== 'ENOENT'; }
+  for (const e of entries) {
+    if (!e.isFile()) continue;
+    try {
+      const info = JSON.parse(await fs.promises.readFile(path.join(e.parentPath || e.path, e.name), 'utf8'));
+      if (info.Dirty === true) return true;
+    } catch { return true; }
+  }
+  return false;
+}
+
 class Mounter {
   constructor({ rclonePath, cacheDir, log }) {
     this.rclonePath = rclonePath;
@@ -94,9 +116,7 @@ class Mounter {
       `--webdav-url=http://127.0.0.1:${port}/`,
       `--webdav-bearer-token=${token}`,
       '--webdav-vendor=other',
-      // Padrão: envio direto (cache desligado). A cópia do Windows vai direto para o Telegram, sem gravar
-      // nada no disco local. "Com cache" (opção) guarda cópias no disco e permite editar arquivos na unidade.
-      ...(comCache ? ['--vfs-cache-mode=full', `--vfs-cache-max-size=${cacheSizeGB || 10}G`, '--vfs-cache-max-age=168h', '--vfs-write-back=3s'] : ['--vfs-cache-mode=off']),
+      ...rcloneCacheArgs(comCache, cacheSizeGB),
       '--vfs-read-chunk-size=16M',
       '--vfs-read-chunk-size-limit=256M',
       '--buffer-size=1M', // ícones/miniaturas leem pouco: não puxar 16 MB adiantados de cada arquivo
@@ -113,12 +133,12 @@ class Mounter {
       '--no-checksum',
       `--config=${this._emptyConf()}`,
     ];
-    this.log('Montowanie przez rclone na', `${letter}:`, comCache ? '(z pamięcią podręczną na dysku)' : '(przesyłanie bezpośrednie, bez pamięci podręcznej)');
+    this.log('Montowanie przez rclone na', `${letter}:`, comCache === false ? '(pamięć podręczna tylko zapisu)' : '(pełna pamięć podręczna na dysku)');
     const proc = spawn(this.rclonePath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     this.proc = proc;
     let lastErr = '';
-    // avisos normais do modo direto (o Windows tenta reservar o tamanho do arquivo antes de copiar)
-    const RUIDO = /can't change size without --vfs-cache-mode|is recommended for this remote|symlinks not supported|have no hashes in common/i;
+    // Ignorujemy jedynie komunikaty informacyjne, nie błędy zapisu VFS.
+    const RUIDO = /is recommended for this remote|symlinks not supported|have no hashes in common/i;
     const onData = (d) => { for (const s of d.toString().split(/\r?\n/).map((x) => x.trim()).filter(Boolean)) { if (RUIDO.test(s)) continue; lastErr = s; this.log('[rclone]', s); } };
     proc.stdout.on('data', onData);
     proc.stderr.on('data', onData);
@@ -159,4 +179,4 @@ class Mounter {
   }
 }
 
-module.exports = { Mounter, winfspInstalled, freeLetters, driveExists, limparCacheAntigo };
+module.exports = { Mounter, winfspInstalled, freeLetters, driveExists, limparCacheAntigo, rcloneCacheArgs, hasPendingWrites };
