@@ -141,7 +141,17 @@ class Engine {
     return { confirmed:dw.duplicates(this.index.nodes.values()), candidates:dw.candidates(this.index.nodes.values()) };
   }
 
-  restoreTrash(id) {
+  trashContents(id) {
+    if(!this.user)throw new Error('Najpierw połącz się z Telegramem.');
+    const e=this.index.meta.dw6?.trash?.[id];
+    if(!e||e.status!=='trash')throw new Error('Element kosza już się zmienił.');
+    return e.nodes.map(n=>({path:n.path,type:n.type,size:n.size||0}));
+  }
+
+  restoreTrash(id) { return this.restoreTrashMany([id]).then(paths=>paths[0]); }
+
+  restoreTrashMany(ids) {
+    if(!Array.isArray(ids)||!ids.length)throw new Error('Zaznacz elementy kosza.');
     if (!this.tg || !this.user) throw new Error('Najpierw połącz się z Telegramem.');
     if (this._sync || this._audit) throw new Error('Poczekaj na zakończenie synchronizacji lub kontroli.');
     return this._serial(async () => {
@@ -152,10 +162,13 @@ class Engine {
       check();
       if(this.config.lastBackupMsgId && !remote)throw new Error('Nie można potwierdzić najnowszego indeksu Telegrama.');
       if(remote && !remote.igual)this._aplicarRemoto(remote);
-      const e=this.index.meta.dw6?.trash?.[id];
-      if(!e || e.status!=='trash')throw new Error('Element kosza już się zmienił.');
+      const entries=[...new Set(ids)].map(id=>{
+        const e=this.index.meta.dw6?.trash?.[id];
+        if(!e || e.status!=='trash')throw new Error('Element kosza już się zmienił.');
+        return e;
+      });
       const groups=new Map();
-      for(const n of e.nodes)for(const pt of n.parts||[]){
+      for(const e of entries)for(const n of e.nodes)for(const pt of n.parts||[]){
         if(pt.chat && pt.chat.type!=='self' && !(pt.dono && pt.chat.type==='channel'))continue;
         const key=pt.chat ? pt.chat.type+':'+(pt.chat.id||''):'tdc';
         if(!groups.has(key))groups.set(key,{ref:pt.chat||null,ids:new Set()});
@@ -166,61 +179,75 @@ class Engine {
         const ids=[...g.ids];
         for(let i=0;i<ids.length;i+=100){
           const batch=ids.slice(i,i+100), present=await tg.verifyIndexMessages(g.ref,batch,account);check();
-          if(batch.some(x=>present.get(x)!==true))throw new Error('Niektóre wiadomości usunięto poza programem lub są niedostępne. Element pozostawiono w koszu.');
+          if(batch.some(x=>present.get(x)!==true))throw new Error('Niektóre wiadomości usunięto poza programem lub są niedostępne. Elementy pozostawiono w koszu.');
         }
       }
-      if(this.index.meta.dw6?.trash?.[id]!==e)throw new Error('Element kosza już się zmienił.');
-      const p=this.index.restoreTrash(id);
-      this.recordOperation('Odzyskano z kosza',p);
-      this.log('Przywrócono z kosza:',p,'W razie potrzeby odśwież katalog dysku.');
-      return p;
+      if(entries.some(e=>this.index.meta.dw6?.trash?.[e.id]!==e))throw new Error('Element kosza już się zmienił.');
+      const paths=this.index.restoreTrashMany(entries.map(e=>e.id));
+      for(const p of paths)this.recordOperation('Odzyskano z kosza',p);
+      this.log('Przywrócono z kosza elementów:',paths.length,'W razie potrzeby odśwież katalog dysku.');
+      return paths;
     });
   }
 
-  purgeTrash(id) {
+  purgeTrash(id) { return this.purgeTrashMany([id]); }
+
+  purgeTrashMany(ids) {
+    if(!Array.isArray(ids)||!ids.length)throw new Error('Zaznacz elementy kosza.');
     if (!this.tg || !this.user || !this.server) throw new Error('Najpierw połącz się z Telegramem.');
-    if (this._sync || this._audit || this._backingUp) throw new Error('Poczekaj na zakończenie bieżącej operacji.');
+    if (this._sync || this._audit) throw new Error('Poczekaj na zakończenie bieżącej operacji.');
     return this._serial(async () => {
       const tg=this.tg, account=this.user?.id, server=this.server;
-      const check=()=>{if (!tg || !account || !server || this.tg!==tg || this.user?.id!==account || this._parando || server.active.size) throw new Error('Zakończ transfery i upewnij się, że Telegram jest połączony.');};
+      const check=()=>{if (!tg || !account || !server || this.tg!==tg || this.user?.id!==account || this._parando) throw new Error('Telegram nie jest połączony.'); if([...server.active.values()].some(t=>t.type==='enviando'))throw new Error('Poczekaj na zakończenie wysyłania plików.');};
       check();
       const remote=await tg.findLatestIndex(this.config.lastBackupMsgId);
       check();
       if (this.config.lastBackupMsgId && !remote) throw new Error('Nie można potwierdzić najnowszego indeksu Telegrama.');
       if (remote && !remote.igual) this._aplicarRemoto(remote);
-      const entry=this.index.meta.dw6?.trash?.[id];
-      if (!entry || entry.status!=='trash') throw new Error('Element kosza już się zmienił.');
+      const entries=[...new Set(ids)].map(id=>{
+        const e=this.index.meta.dw6?.trash?.[id];
+        if(!e || e.status!=='trash')throw new Error('Element kosza już się zmienił. Odśwież listę i spróbuj ponownie.');
+        return e;
+      });
+      const targetTags=new Set(entries.flatMap(e=>e.nodes.flatMap(n=>(n.parts||[]).map(dw.tag))));
+      const guardReads=()=>{if([...server.active.values()].some(t=>t.readTags?.some(k=>targetTags.has(k))))throw new Error('Trwa odczyt pliku z kosza. Zamknij plik lub poczekaj na zakończenie odczytu.');};
+      guardReads();
       const groups=new Map();
-      for (const n of entry.nodes) for (const pt of n.parts || []) {
+      for (const entry of entries)for (const n of entry.nodes)for (const pt of n.parts || []) {
         if (pt.chat && (!pt.dono || pt.chat.type!=='channel')) continue;
         groups.set(pt.chat ? 'c'+pt.chat.id : 'tdc', pt.chat || null);
       }
       for (const ref of groups.values()) { await tg.verifyIndexAccess(ref,account); check(); }
-      // Save pre-operation recovery index locally before making any change.
+      guardReads();
+      if(entries.some(e=>this.index.meta.dw6?.trash?.[e.id]!==e))throw new Error('Element kosza już się zmienił.');
       const backup=path.join(this.dataDir,'indice-przed-oproznieniem-'+Date.now()+'-'+crypto.randomUUID()+'.json');
       fs.writeFileSync(backup,JSON.stringify(this.index.toJSON()),{flag:'wx',mode:0o600});
-      const removed=this.index.forgetTrash(id);
+      const removed=this.index.forgetTrashMany(entries.map(e=>e.id));
       try {
         const json=dw.clone(this.index.toJSON());
         const msgId=await tg.backupIndex(json);
-        check();
-        const confirmed=await tg.findLatestIndex(msgId);
-        check();
-        if(!confirmed?.igual || confirmed.msgId!==msgId)throw new Error('Na Telegramie pojawił się inny indeks lub nie można potwierdzić zapisu.');
+        check();guardReads();
+        // Telegram search can lag behind a newly uploaded index. Verify by direct message ID.
+        if(typeof tg.confirmIndexBackup==='function')await tg.confirmIndexBackup(msgId,json);
+        else {const confirmed=await tg.findLatestIndex(msgId);if(!confirmed?.igual || confirmed.msgId!==msgId)throw new Error('Nie można potwierdzić zapisu indeksu.');}
+        check();guardReads();
+        const newest=await tg.findLatestIndex(msgId);
+        if(newest && Number(newest.msgId)>Number(msgId))throw new Error('Na Telegramie pojawił się nowszy indeks.');
+        check();guardReads();
         this.config.lastBackupMsgId=msgId; this.saveConfig(this.config); this._gravarBase(json);
       } catch(e) {
-        // No remote file deletion was attempted; retain the entry and publish the restored state later.
-        const cur=this.index.meta.dw6?.trash?.[id];
-        if(cur?.status==='purged') {
-          dw.data(this.index.meta).trash[id]={...entry,at:Math.max(Date.now(),cur.at+1)};
-          this.index.changed(); this.index.saveNow();
+        // No physical deletion has been attempted: roll back every affected trash entry.
+        for(const entry of entries){
+          const cur=this.index.meta.dw6?.trash?.[entry.id];
+          if(cur?.status==='purged')dw.data(this.index.meta).trash[entry.id]={...entry,at:Math.max(Date.now(),cur.at+1)};
         }
+        this.index.changed();this.index.saveNow();
         throw new Error('Nie udało się bezpiecznie zapisać indeksu. Nie usunięto wiadomości: '+e.message);
       }
-      const result=await server._deleteOrphans(removed.parts.filter(p=>!p.chat || (p.dono && p.chat.type==='channel')));
-      this.recordOperation('Usunięto z kosza',removed.path);
+      const result=await server._deleteOrphans(removed.flatMap(e=>e.parts).filter(p=>!p.chat || (p.dono && p.chat.type==='channel')));
+      for(const e of removed)this.recordOperation('Usunięto z kosza',e.path);
       if (result?.errors) this.log('Nie wszystkie wiadomości udało się usunąć. Możliwe pozostawienie części plików w Telegramie.');
-      return {deleted:result?.deleted||0, errors:result?.errors||0};
+      return {elements:removed.length, deleted:result?.deleted||0, errors:result?.errors||0};
     });
   }
 

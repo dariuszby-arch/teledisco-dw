@@ -193,6 +193,7 @@ class DriveServer {
     if (req.method === 'HEAD' || size === 0) return res.end();
 
     const t = this._track('baixando', baseOf(node.path), end - start + 1);
+    t.readTags=(node.parts || []).map(tagMsg);
     let aborted = false;
     res.on('close', () => { aborted = true; });
     try {
@@ -301,6 +302,7 @@ class DriveServer {
     if (!parts || !parts.length) return;
     if (carencia) { const t = setTimeout(() => this._deleteOrphans(parts).catch(() => {}), carencia); if (t.unref) t.unref(); return; }
     const used = this.index.usedTags();
+    for(const t of this.active.values())for(const tag of t.readTags||[])used.add(tag);
     // apaga só mensagens dos canais do TeleDisco (principal e pastas); conversas importadas nunca são apagadas
     const grupos = new Map();
     for (const x of parts) {

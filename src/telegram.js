@@ -678,6 +678,16 @@ class TelegramStorage {
     return msgId;
   }
 
+  // Direct lookup avoids relying on Telegram's asynchronously updated search index.
+  async confirmIndexBackup(id, json) {
+    const msgs=await this.client.getMessages(this.peer,{ids:[id]});
+    const m=msgs?.find(x=>Number(x?.id)===Number(id));
+    const name=m?.media?.document?.attributes?.find(a=>a.fileName)?.fileName;
+    if(name!==INDEX_FILE_NAME)throw new Error('Nie można odczytać właśnie zapisanego indeksu.');
+    const content=await this.client.downloadMedia(m,{});
+    if(!Buffer.from(content).equals(Buffer.from(JSON.stringify(json))))throw new Error('Zapisany indeks nie zgadza się z lokalną kopią.');
+  }
+
   /** Procura o backup de índice mais recente no canal. Se for o mesmo de 'conhecido', não baixa. */
   async findLatestIndex(conhecido) {
     const msgs = await this.client.getMessages(this.peer, { limit: 30, search: INDEX_FILE_NAME });
@@ -687,8 +697,16 @@ class TelegramStorage {
       if (name !== INDEX_FILE_NAME) continue;
       if (!best || m.id > best.id) best = m;
     }
+    // A just-published index may not appear in search yet. Never regress to an older
+    // search result while the exact known index is still available.
+    if (conhecido && (!best || Number(best.id)<Number(conhecido))) {
+      const known=await this.client.getMessages(this.peer,{ids:[Number(conhecido)]});
+      const found=known?.find(m=>Number(m?.id)===Number(conhecido) &&
+        m?.media?.document?.attributes?.some(a=>a.fileName===INDEX_FILE_NAME));
+      if(found)best=found;
+    }
     if (!best) return null;
-    if (conhecido && best.id === conhecido) return { msgId: best.id, igual: true };
+    if (conhecido && Number(best.id) === Number(conhecido)) return { msgId: best.id, igual: true };
     const buf = await this.client.downloadMedia(best, {});
     const data = JSON.parse(Buffer.from(buf).toString('utf8'));
     return { msgId: best.id, data };

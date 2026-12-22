@@ -229,9 +229,51 @@
   <section id="telaKosz" class="tela oculto">
     <h1>Kosz</h1>
     <div class="cartao">
-      <p class="dica">Usunięte z dysku pliki pozostają w Telegramie do trwałego usunięcia. Całe foldery powiązane z kanałami przywraca się w zakładce Synchronizacja. Używaj FIX6 na wszystkich komputerach korzystających z tego indeksu.</p>
+      <p class="dica">Usunięte z dysku pliki pozostają w Telegramie do trwałego usunięcia. Całe foldery powiązane z kanałami przywraca się w zakładce Synchronizacja.</p>
+      <div class="trash-toolbar">
+        <label class="trash-search">Szukaj w koszu<input type="search" id="trashSearch" placeholder="Nazwa lub ścieżka pliku"></label>
+        <div class="acoes">
+          <button class="sec" id="trashRestore">Przywróć zaznaczone</button>
+          <button class="perigo" id="trashDelete">Usuń zaznaczone</button>
+          <button class="perigo" id="trashEmpty">Opróżnij kosz</button>
+        </div>
+      </div>
       <p class="sub" id="trashStats"></p>
-      <div id="trashList" class="dw-list"></div>
+      <div class="trash-browser">
+        <aside class="trash-tree" aria-label="Katalogi kosza">
+          <div class="trash-panel-heading">Katalogi</div>
+          <div id="trashFolders" class="trash-folders"></div>
+        </aside>
+        <div class="trash-files">
+          <div class="trash-panel-heading" id="trashLocation">Wszystkie elementy</div>
+          <div class="trash-table-scroll">
+            <table class="trash-table">
+              <thead><tr>
+                <th scope="col"><input type="checkbox" id="trashSelectPage" title="Zaznacz elementy na stronie" aria-label="Zaznacz elementy na stronie"></th>
+                <th scope="col"><button data-trash-sort="name">Nazwa</button></th>
+                <th scope="col"><button data-trash-sort="path">Katalog</button></th>
+                <th scope="col"><button data-trash-sort="bytes">Rozmiar</button></th>
+                <th scope="col"><button data-trash-sort="at">Usunięto</button></th>
+                <th scope="col">Pliki</th>
+              </tr></thead>
+              <tbody id="trashList"></tbody>
+            </table>
+          </div>
+          <div class="trash-pagination">
+            <button class="sec" id="trashSelectResults">Zaznacz wyniki</button>
+            <button class="sec" id="trashClearSelection">Odznacz</button>
+            <span id="trashPageInfo"></span>
+            <button class="sec" id="trashPrev" aria-label="Poprzednia strona">‹</button>
+            <button class="sec" id="trashNext" aria-label="Następna strona">›</button>
+          </div>
+        </div>
+      </div>
+      <div class="trash-details oculto" id="trashDetails">
+        <div class="trash-panel-heading" id="trashDetailsTitle">Zawartość usuniętego folderu</div>
+        <pre id="trashDetailsList"></pre>
+        <button class="sec" id="trashCloseDetails">Zamknij podgląd</button>
+      </div>
+      <div id="trashStatus" class="dica" role="status" aria-live="polite"></div>
     </div>
     <div class="cartao">
       <h2>Duplikaty</h2>
