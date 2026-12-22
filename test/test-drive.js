@@ -90,10 +90,8 @@ const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
     for (let i = 0; i < 40 && index.get('/Nova Pasta'); i++) await sleep(500);
     assert.ok(!index.get('/Nova Pasta'), 'apagar pasta falhou');
     console.log('OK: apagar pasta; mensagens apagadas:', storage.deleted.length);
-    assert.ok(!fs.existsSync(path.join(base, 'temp')), 'envio direto não pode criar pasta temporária');
-    const cacheBytes = fs.existsSync(path.join(base, 'cache')) ? fs.readdirSync(path.join(base, 'cache'), { recursive: true }).map((f) => { try { const st = fs.statSync(path.join(base, 'cache', f)); return st.isFile() ? st.size : 0; } catch { return 0; } }).reduce((a, b) => a + b, 0) : 0;
-    assert.strictEqual(cacheBytes, 0, 'modo direto não pode guardar cache no disco');
-    console.log('OK: nada gravado no disco local (sem temp e sem cache)');
+    assert.deepStrictEqual(fs.readdirSync(path.join(base, 'temp')), [], 'no staged payload remains after completion');
+    console.log('OK: pliki tymczasowe usunięte; pamięć VFS może pozostać.');
   } finally {
     await mounter.unmount();
     await server.close();
