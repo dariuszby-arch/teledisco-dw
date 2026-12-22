@@ -280,10 +280,11 @@ ipcMain.handle('salvarOpcoes', wrap(async (o) => {
   if ('miniaturas' in o) engine.setMiniaturas(o.miniaturas);
   if ('autoStart' in o) app.setLoginItemSettings({ openAtLogin: !!o.autoStart, path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: ['--oculto'] });
   saveConfig(config);
+  const cacheAnterior = engine.mounter.cacheDir;
   const remontar = engine.setOpcoesCache({ modoEnvio: o.modoEnvio, cachePreviasMB: o.cachePreviasMB, pastaCache: o.pastaCache });
   if (remontar) {
     const ocupado = engine.server && [...engine.server.active.values()].some((a) => a.type === 'enviando');
-    if (ocupado) return { remontar: 'depois' };
+    if (ocupado || await require('./src/mount').hasPendingWrites(cacheAnterior)) return { remontar: 'depois' };
     const L = engine.mounter.letter;
     await engine.unmount();
     await doMount(L);
