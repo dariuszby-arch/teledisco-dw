@@ -738,6 +738,7 @@ class TelegramStorage {
         m?.media?.document?.attributes?.some(a=>a.fileName===INDEX_FILE_NAME));
       if(found)best=found;
     }
+    if (conhecido && (!best || Number(best.id)<Number(conhecido))) throw new Error('Nie można potwierdzić ostatniego indeksu Telegrama; odrzucono starszą wersję.');
     if (!best) return null;
     if (conhecido && Number(best.id) === Number(conhecido)) return { msgId: best.id, igual: true };
     const buf = await this.client.downloadMedia(best, {});
@@ -791,3 +792,4 @@ function infoMidia(msg) {
 }
 
 module.exports = { regiaoIconesPE, infoMidia, TelegramStorage, CHANNEL_TITLE, INDEX_FILE_NAME };
+

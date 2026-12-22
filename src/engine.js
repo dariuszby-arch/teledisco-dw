@@ -67,6 +67,7 @@ class Engine {
     this.status = this.config.session && this._api() ? 'reconectando' : 'desconectado';
     this._backupTimer = null;
     this._backingUp = false;
+    this.safeTransfers = true; // FIX12 test: preserve source messages and local paths.
     this.index.onChange = () => { this._scheduleBackup(); this._emit(); };
     this.pastas = new Pastas(this);
   }
@@ -198,6 +199,7 @@ class Engine {
   purgeTrash(id) { return this.purgeTrashMany([id]); }
 
   purgeTrashMany(ids) {
+    if(this.safeTransfers) throw new Error('FIX12 TEST: trwałe opróżnianie kosza jest wyłączone.');
     if(!Array.isArray(ids)||!ids.length)throw new Error('Zaznacz elementy kosza.');
     if (!this.tg || !this.user || !this.server) throw new Error('Najpierw połącz się z Telegramem.');
     if (this._sync || this._audit) throw new Error('Poczekaj na zakończenie bieżącej operacji.');
@@ -503,7 +505,7 @@ class Engine {
   // ---------- Vários computadores: o índice no canal é mesclado com o local ----------
   _arqBase() { return path.join(this.dataDir, 'indice-base.json'); }
   _lerBase() { try { return JSON.parse(fs.readFileSync(this._arqBase(), 'utf8')); } catch { return null; } }
-  _gravarBase(json) { try { fs.writeFileSync(this._arqBase(), JSON.stringify(json)); } catch {} }
+  _gravarBase(json) { const file=this._arqBase(); fs.writeFileSync(file+'.tmp',JSON.stringify(json)); fs.renameSync(file+'.tmp',file); }
 
   /** Junta o índice que outro computador salvou no canal com o deste computador. */
   _localIndexBackup(force=false) {
@@ -520,6 +522,19 @@ class Engine {
   }
 
   _aplicarRemoto(remoto) {
+    if (this.safeTransfers) {
+      if (this.server && [...this.server.active.values()].some(t=>t.type==='enviando')) throw new Error('FIX12: odłożono synchronizację do końca przesyłania.');
+      if (Number(remoto.msgId) <= Number(this.config.lastBackupMsgId || 0)) throw new Error('FIX12: odrzucono starszy indeks.');
+      const local = this.index.toJSON();
+      const next = mesclarIndices(this._lerBase(), local, remoto.data).json;
+      const byPath = new Map(next.nodes.map(n => [n.path.toLowerCase(), n]));
+      const lost = local.nodes.filter(n => n.type === 'file' && (!byPath.has(n.path.toLowerCase()) ||
+        dw.identity(byPath.get(n.path.toLowerCase())) !== dw.identity(n)));
+      if (lost.length) {
+        this._localIndexBackup(true);
+        throw new Error('FIX12: konflikt indeksu (' + lost.length + ' plików). Zachowano lokalne dane; zamknij pozostałe klienty.');
+      }
+    }
     this._localIndexBackup();
     const { json, igualAoRemoto } = mesclarIndices(this._lerBase(), this.index.toJSON(), remoto.data);
     const antes = this.index.stats().files;
@@ -545,9 +560,11 @@ class Engine {
   buscarMudancas() {
     return this._serial(async () => {
       if (!this.tg || !this.tg.peer) return false;
+      if (this.safeTransfers && this.server && [...this.server.active.values()].some(t=>t.type==='enviando')) return false;
       const remoto = await this.tg.findLatestIndex(this.config.lastBackupMsgId);
       this._ultimaBusca = Date.now();
       if (!remoto || remoto.igual) { this._emit(); return false; }
+      if (this.safeTransfers && this.server && [...this.server.active.values()].some(t=>t.type==='enviando')) return false;
       this._aplicarRemoto(remoto);
       return true;
     });
@@ -701,6 +718,9 @@ class Engine {
   cicloPastas(completo) {
     return this._serial(async () => {
       if (!this.tg || !this.tg.peer) return;
+      // FIX12 diagnostic mode: direct uploads still create channels via canalPara.
+      // No automatic forwarding, renaming or deletion based on channel discovery.
+      if (this.safeTransfers) return;
       const meta = this.index.meta;
       if (!meta.pastasMigradas) { // versões antigas: as pastas que já existiam também ganham canal
         for (const n of this.index.list('/')) if (n.type === 'dir') { const t = this.pastas.topo(n.path); if (t) this.pastas.pendentes.add(t); }
@@ -735,12 +755,12 @@ class Engine {
     this.token = crypto.randomBytes(24).toString('hex');
     const pa = this.pastas;
     this.server = new DriveServer({
-      index: this.index, storage: this.tg, tmpDir: () => path.join(this._pastaCache(), 'dw11-upload'), token: this.token, log: this.log, onActivity: () => this._emit(), onOperation: (...a) => this.recordOperation(...a),
+      index: this.index, storage: this.tg, preserveMessages: this.safeTransfers, tmpDir: () => path.join(this._pastaCache(), 'dw11-upload'), token: this.token, log: this.log, onActivity: () => this._emit(), onOperation: (...a) => this.recordOperation(...a),
       ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg && this.config.miniaturas !== false) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
     });
     await this.server.listen(0);
     this.log('Serwer lokalny gotowy na porcie', this.server.port);
-    this.log('Przesyłanie klasyczne: GramJS, 8 równoległych fragmentów (FIX11).');
+    this.log('FIX12 TEST: ochrona wiadomości, bez automatycznego przenoszenia kanałów; używaj tylko jednego klienta.');
   }
 
   async mount(letter) {
@@ -854,30 +874,40 @@ class Engine {
   }
 
   _scheduleBackup() {
+    this._backupDirty = true;
     clearTimeout(this._backupTimer);
-    this._backupTimer = setTimeout(() => this.backupNow().catch((e) => this.log('Błąd zapisywania kopii indeksu:', e.message)), 30000);
+    this._backupTimer = setTimeout(() => {
+      this._backupTimer = null;
+      this.backupNow().catch(e => this.log('Błąd zapisywania kopii indeksu:', e.message));
+    }, 30000);
+    this._backupTimer.unref?.();
   }
 
   backupNow() {
-    if (!this.tg || !this.tg.peer || this._backingUp) return Promise.resolve();
+    if (!this.tg || !this.tg.peer) return Promise.resolve();
+    if (this._backingUp) return this._backupPromise || Promise.resolve();
     this._backingUp = true;
-    return this._serial(async () => {
-      // antes de salvar, junta o que outro computador tenha mudado (para não apagar o trabalho dele)
-      try {
-        const remoto = await this.tg.findLatestIndex(this.config.lastBackupMsgId);
-        if (remoto && !remoto.igual) this._aplicarRemoto(remoto);
-      } catch (e) { this.log('Nie udało się sprawdzić indeksu kanału:', e.message); }
+    clearTimeout(this._backupTimer); this._backupTimer = null;
+    this._backupPromise = this._serial(async () => {
+      const remoto = await this.tg.findLatestIndex(this.config.lastBackupMsgId);
+      if (this.config.lastBackupMsgId && !remoto) throw new Error('Nie można potwierdzić ostatniego indeksu.');
+      if (remoto && !remoto.igual) this._aplicarRemoto(remoto);
       this._localIndexBackup();
-      const old = this.config.lastBackupMsgId;
       const json = dw.clone(this.index.toJSON());
+      this._backupDirty = false;
       const id = await this.tg.backupIndex(json);
-      clearTimeout(this._backupTimer); this._backupTimer = null;
+      if (typeof this.tg.confirmIndexBackup === 'function') await this.tg.confirmIndexBackup(id, json);
+      this._gravarBase(json);
       this.config.lastBackupMsgId = id;
       this.saveConfig(this.config);
-      this._gravarBase(json);
-      if (old && old !== id) await this.tg.deleteMessages([old]).catch(() => {});
-      this.log('Indeks zapisany w Telegramie (wersja', this.index.rev + ').');
-    }).finally(() => { this._backingUp = false; });
+      // Do not delete earlier snapshots or cancel a timer scheduled during upload.
+      this.log('Indeks zapisany w Telegramie (wersja', json.rev + ').');
+    }).catch(e => { this._backupDirty = true; throw e; }).finally(() => {
+      this._backingUp = false;
+      this._backupPromise = null;
+      if (this._backupDirty && !this._parando) this._scheduleBackup();
+    });
+    return this._backupPromise;
   }
 
   async logout() {
@@ -897,7 +927,8 @@ class Engine {
     this._pararTimers();
     this.miniaturas.parar();
     await this.mounter.unmount().catch(() => {});
-    if (this.index.rev && this._backupTimer) { clearTimeout(this._backupTimer); this._backupTimer = null; await this.backupNow().catch(() => {}); }
+    if (this._backupPromise) await this._backupPromise.catch(() => {});
+    if (this.index.rev && (this._backupTimer || this._backupDirty)) { clearTimeout(this._backupTimer); this._backupTimer = null; await this.backupNow().catch(() => {}); }
     try { this.index.saveNow(); } catch {}
     if (this.server) { await this.server.close(); this.server = null; }
     if (this.status === 'montado') this.status = 'conectado';
@@ -905,3 +936,4 @@ class Engine {
 }
 
 module.exports = { Engine, normalizaTelefone };
+
