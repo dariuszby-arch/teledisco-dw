@@ -9,6 +9,7 @@
 //    (proteção contra perda). Dá para trazer de volta na aba Sincronizar.
 // Tudo fica no índice (meta.pastas), então os outros computadores recebem junto.
 const path = require('path');
+const dw = require('./dw6');
 const { keyOf, parentOf, baseOf, norm } = require('./index-store');
 const { nomeSeguro, chaveDaParte, PASTA_RAIZ } = require('./sync');
 
@@ -111,7 +112,7 @@ class Pastas {
 
   _agendar() {
     clearTimeout(this._timer);
-    this._timer = setTimeout(() => this.processarPendentes().catch((x) => this.log('Foldery:', x.errorMessage || x.message)), 8000);
+    this._timer = setTimeout(() => (this.e.cicloPastas ? this.e.cicloPastas(false) : this.processarPendentes()).catch((x) => this.log('Foldery:', x.errorMessage || x.message)), 8000);
   }
 
   /** Cria canais das pastas novas e move para o canal certo os arquivos que mudaram de pasta. */
@@ -139,7 +140,7 @@ class Pastas {
           if (pt.chat && pt.chat.type === 'channel' && String(pt.chat.id) === String(ref.id)) return;
           const og = pt.chat ? JSON.stringify(pt.chat) : 'tdc';
           if (!grupos.has(og)) grupos.set(og, []);
-          grupos.get(og).push({ n, i });
+          grupos.get(og).push({ n, i, pt });
         });
       }
     };
@@ -148,19 +149,28 @@ class Pastas {
     for (const [og, itens] of grupos) {
       const de = og === 'tdc' ? null : JSON.parse(og);
       for (let a = 0; a < itens.length; a += 100) {
-        const lote = itens.slice(a, a + 100);
+        const lote = itens.slice(a, a + 100).filter(x => this.index.get(x.n.path) === x.n && x.n.parts[x.i] === x.pt);
+        if (!lote.length) continue;
         let novos;
-        try { novos = await this.tg.encaminhar(de, lote.map((x) => x.n.parts[x.i].msgId), ref); }
+        try { novos = await this.tg.encaminhar(de, lote.map((x) => x.pt.msgId), ref); }
         catch (x) { this.log('Nie udało się przenieść plików na kanał folderu:', x.errorMessage || x.message); continue; }
         const antigos = [];
         lote.forEach((x, j) => {
           if (!novos[j]) return;
-          const velho = x.n.parts[x.i];
-          antigos.push(velho);
-          x.n.parts[x.i] = { ...velho, msgId: novos[j], chat: ref, dono: true };
+          const velho = x.pt;
+          const novo = { ...velho, msgId: novos[j], chat: ref, dono: true };
+          if (this.index.get(x.n.path) !== x.n || x.n.parts[x.i] !== velho || this.topo(x.n.path) !== top) {
+            // The file was moved/deleted during the network call. Never overwrite its new location.
+            dw.retire(this.index.meta, [novo]); antigos.push(novo); return;
+          }
+          dw.record(this.index.meta, x.n, true);
+          antigos.push(velho); dw.retire(this.index.meta, [velho]);
+          x.n.parts[x.i] = novo;
+          dw.record(this.index.meta, x.n, false);
           movidos++;
         });
         this.index.changed();
+        this.index.saveNow(); // Never delete source messages before persisting new references.
         await this.e.apagarOrfas(antigos);
       }
     }
@@ -214,8 +224,7 @@ class Pastas {
 
   /** Traz para as pastas o que foi enviado direto nos canais (pelo celular, por exemplo). */
   async importar() {
-    const conhecidas = new Set();
-    for (const n of this.index.nodes.values()) if (n.type === 'file') for (const pt of n.parts || []) conhecidas.add(tag(pt));
+    let conhecidas = this.index.usedTags(), revision = this.index.rev;
     let total = 0;
     for (const e of Object.values(this.mapa())) {
       if (e.off) continue;
@@ -224,7 +233,8 @@ class Pastas {
       let maior = e.lastId || 0, novos = 0, menorAdiado = Infinity;
       for await (const { msg, info } of this.tg.varrerCanal(e.ref, e.lastId || 0)) {
         maior = Math.max(maior, msg.id);
-        if (!info || conhecidas.has(ck + ':' + msg.id)) continue;
+        if (revision !== this.index.rev) { conhecidas = this.index.usedTags(); revision = this.index.rev; }
+        if (!info || conhecidas.has(ck + ':' + msg.id) || dw.blocked(this.index.meta, ck + ':' + msg.id)) continue;
         const legenda = String(msg.message || '');
         let destino = `${e.path}/${nomeSeguro(info.name, 'arquivo_' + msg.id)}`;
         if (legenda.startsWith('🔒 ')) continue; // arquivo cifrado enviado pela unidade: só o índice sabe o nome
@@ -245,7 +255,7 @@ class Pastas {
         const parte = { msgId: msg.id, size: info.size, chat: e.ref, dono: true };
         if (info.thumb) parte.thumb = info.thumb;
         this.index.putFile(p, { size: info.size, parts: [parte], mtime: (msg.date || 0) * 1000 || Date.now() });
-        conhecidas.add(ck + ':' + msg.id);
+        conhecidas.add(ck + ':' + msg.id); revision = this.index.rev;
         novos++; total++;
       }
       if (menorAdiado !== Infinity) maior = Math.max(e.lastId || 0, Math.min(maior, menorAdiado - 1));

@@ -28,13 +28,14 @@ class DriveServer {
    * @param {string} [o.tmpDir] (não usado: o envio é direto, sem arquivo temporário)
    * @param {string} [o.token]  token Bearer exigido (rclone envia)
    */
-  constructor({ index, storage, tmpDir, token, log, onActivity, ganchos }) {
+  constructor({ index, storage, tmpDir, token, log, onActivity, onOperation, ganchos }) {
     this.index = index;
     this.ganchos = ganchos || {}; // canalPara, aoCriarPasta, aoMover, antesDeApagar (pastas = canais)
     this.storage = storage;
     this.token = token || null;
     this.log = log || (() => {});
     this.onActivity = onActivity || (() => {});
+    this.onOperation = onOperation || (() => {});
     this.server = null;
     this.port = 0;
     this.carenciaApagar = 2 * 60 * 1000; // versão antiga de um arquivo substituído: apaga depois de 2 min
@@ -274,7 +275,8 @@ class DriveServer {
     } catch (e) {
       if (envio) envio.cancelar();
       // desfaz o que já subiu
-      if (parts.length) this.storage.deleteMessages(parts.map((x) => x.msgId), ref).catch(() => {});
+      if (parts.length) { require('./dw6').retire(this.index.meta, parts); this.index.changed(); this.storage.deleteMessages(parts.map((x) => x.msgId), ref).catch(() => {}); }
+      this.onOperation('Błąd wysyłania', p);
       this._untrack(t);
       throw e;
     }
@@ -285,6 +287,7 @@ class DriveServer {
     const old = this.index.putFile(p, { size, parts });
     const seg = Math.max((Date.now() - t.started) / 1000, 0.1);
     this.log(`Wysłano do Telegrama: ${p} (${(size / 1048576).toFixed(1).replace('.', ',')} MB w ${Math.round(seg)} s${chave ? ', zaszyfrowano' : ''})`);
+    this.onOperation(existing ? 'Nadpisano' : 'Wysłano', p, '', size);
     await this._deleteOrphans(old, this.carenciaApagar);
     res.writeHead(existing ? 204 : 201);
     res.end();
@@ -307,15 +310,22 @@ class DriveServer {
       if (!grupos.has(k)) grupos.set(k, new Set());
       grupos.get(k).add(x.msgId);
     }
+    let errors=0, deleted=0;
     for (const [k, ids] of grupos) {
-      try { await this.storage.deleteMessages([...ids], k ? JSON.parse(k) : null); } catch (e) { this.log('Nie udało się usunąć starych wiadomości', e.message); }
+      try { await this.storage.deleteMessages([...ids], k ? JSON.parse(k) : null); deleted += ids.size; } catch (e) { errors++; this.log('Nie udało się usunąć starych wiadomości', e.message); }
     }
+    return {deleted, errors};
   }
 
   async _delete(req, res, p) {
+    if (!this.index.get(p) || p === '/') throw Object.assign(new Error('Nie znaleziono elementu do usunięcia'), {code:'ENOENT'});
     const manter = this.ganchos.antesDeApagar ? this.ganchos.antesDeApagar(p) : false;
-    const removed = this.index.remove(p);
-    if (!manter) await this._deleteOrphans(removed);
+    if (!manter && this.ganchos.kosz) { this.index.trash(p); this.onOperation('Przeniesiono do kosza', p); }
+    else {
+      const removed = this.index.remove(p, {remember: !manter});
+      if (!manter) await this._deleteOrphans(removed);
+      this.onOperation(manter ? 'Odłączono folder kanału' : 'Usunięto', p);
+    }
     res.writeHead(204);
     res.end();
   }
@@ -326,6 +336,7 @@ class DriveServer {
     const parent = this.index.get(parentOf(p));
     if (!parent) { res.writeHead(409); return res.end(); }
     this.index.mkdir(p);
+    this.onOperation('Utworzono folder', p);
     if (this.ganchos.aoCriarPasta) this.ganchos.aoCriarPasta(p);
     res.writeHead(201);
     res.end();
@@ -339,7 +350,9 @@ class DriveServer {
     const overwrite = (req.headers.overwrite || 'T').toUpperCase() !== 'F';
     const existed = !!this.index.get(dest);
     const removed = req.method === 'MOVE' ? this.index.move(p, dest, overwrite) : this.index.copy(p, dest, overwrite);
+    this.index.saveNow();
     await this._deleteOrphans(removed);
+    this.onOperation(req.method === 'MOVE' ? 'Przeniesiono' : 'Skopiowano', p, dest);
     if (this.ganchos.aoMover) this.ganchos.aoMover(p, dest, req.method === 'COPY');
     res.writeHead(existed ? 204 : 201);
     res.end();

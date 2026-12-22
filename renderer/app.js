@@ -9,7 +9,7 @@ let qrPedido = false;
 const fmt = (b) => {
   if (!b) return '0 B';
   const u = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
-  const i = Math.min(Math.floor(Math.log(b) / Math.log(1024)), u.length - 1);
+  const i = Math.max(0, Math.min(Math.floor(Math.log(b) / Math.log(1024)), u.length - 1));
   return (b / 1024 ** i).toFixed(i ? 1 : 0).replace('.', ',') + ' ' + u[i];
 };
 
@@ -61,7 +61,7 @@ function render(s) {
     if (s.status === 'aguardando-qr') qrPedido = true;
   } else {
     qrPedido = false;
-    mostrar({ unidade: 'telaUnidade', sync: 'telaSync', opcoes: 'telaOpcoes', registro: 'telaRegistro' }[telaAtual]);
+    mostrar({ unidade: 'telaUnidade', sync: 'telaSync', opcoes: 'telaOpcoes', registro: 'telaRegistro', kosz: 'telaKosz' }[telaAtual]);
     renderSync(s.sync);
   }
 
@@ -93,6 +93,8 @@ function render(s) {
   $('infoPastaCache').textContent = s.pastaCache || '';
   renderCifra(s.cifra);
 
+  const speeds = s.activity.reduce((a,t)=>{ if(t.type==='enviando')a.up+=t.speed||0; else a.down+=t.speed||0; return a; },{up:0,down:0});
+  $('transferSummary').textContent = 'Wysyłanie: '+fmt(speeds.up)+'/s • Odczyt: '+fmt(speeds.down)+'/s (średnia aktywnych transferów)';
   const at = $('atividade');
   if (!s.activity.length) at.innerHTML = '<p class="vazio">Brak aktywnych transferów.</p>';
   else {
@@ -104,15 +106,44 @@ function render(s) {
       el.innerHTML = `<span class="tipo"></span><span class="nome"></span><span></span><div class="barra"><i style="width:${pct.toFixed(1)}%"></i></div>`;
       el.children[0].textContent = ({ enviando: 'Wysyłanie', baixando: 'Pobieranie', recebendo: 'Pobieranie' })[a.type] || a.type;
       el.children[1].textContent = a.name;
-      el.children[2].textContent = a.total ? `${fmt(a.done)} / ${fmt(a.total)}` : fmt(a.done);
+      el.children[2].textContent = (a.total ? `${fmt(a.done)} / ${fmt(a.total)} (${Math.floor(pct)}%)` : fmt(a.done));
+      const details=document.createElement('small'); details.className='transfer-details';
+      details.textContent='Średnia: '+fmt(a.speed||0)+'/s'+(a.eta!=null?' • Pozostało ok. '+Math.floor(a.eta/60)+' min '+a.eta%60+' s':'');
+      el.appendChild(details);
       at.appendChild(el);
     }
   }
+  renderTrash(s.trash || []);
+  $('operationHistory').textContent = (s.history||[]).map(h=>new Date(h.at).toLocaleString('pl-PL')+' — '+h.action+': '+h.source+(h.destination?' → '+h.destination:'')+(h.bytes!=null?' ('+fmt(h.bytes)+')':'')).join('\n') || 'Brak zapisanych operacji.';
   const log = $('log');
   const fim = log.scrollTop + log.clientHeight >= log.scrollHeight - 10;
   log.textContent = s.log.join('\n');
   if (fim) log.scrollTop = log.scrollHeight;
 }
+
+let trashRendered = '';
+function renderTrash(items) {
+  const snapshot=JSON.stringify(items);
+  if(snapshot===trashRendered)return;
+  trashRendered=snapshot;
+  $('trashStats').textContent=items.length+' elementów • '+fmt(items.reduce((a,e)=>a+e.bytes,0));
+  const list=$('trashList'); list.replaceChildren();
+  if(!items.length){list.textContent='Kosz jest pusty.';return;}
+  for(const entry of items){
+    const row=document.createElement('div'); row.className='dw-trash-row';
+    const title=document.createElement('div'); title.textContent=entry.path; title.title=entry.path;
+    const desc=document.createElement('small'); desc.textContent=new Date(entry.at).toLocaleString('pl-PL')+' • '+entry.files+' plików • '+fmt(entry.bytes);
+    const actions=document.createElement('div'); actions.className='acoes';
+    const restore=document.createElement('button'); restore.className='sec';restore.textContent='Przywróć';
+    restore.onclick=async()=>{if(await chamar(restore,'restoreTrash',entry.id))toast('Przywrócono. Odśwież folder dysku.');};
+    const purge=document.createElement('button');purge.className='sec';purge.textContent='Usuń trwale';
+    purge.onclick=async()=>{if(!confirm('Usunąć trwale z kosza: '+entry.path+'? Własne nieużywane wiadomości zostaną usunięte z Telegrama. Importowane i współdzielone wiadomości pozostaną. Upewnij się, że pozostałe komputery mają FIX6.'))return;
+      const r=await chamar(purge,'purgeTrash',entry.id);if(r)toast(r.errors?'Usunięto wpis kosza, ale nie wszystkie wiadomości udało się usunąć.':'Usunięto element z kosza. Wiadomości usunięte: '+r.deleted,!!r.errors);
+    };
+    actions.append(restore,purge);row.append(title,desc,actions);list.append(row);
+  }
+}
+$('btDuplicates').onclick=async()=>{const groups=await chamar($('btDuplicates'),'findDuplicates');if(groups){const format=g=>g.length?g.map((x,i)=>'Grupa '+(i+1)+':\n'+x.join('\n')).join('\n\n'):'Brak';$('duplicateResults').textContent='Identyczne odnośniki Telegrama:\n'+format(groups.confirmed)+'\n\nMożliwe duplikaty (tylko nazwa i rozmiar):\n'+format(groups.candidates);}};
 
 // ---------- eventos ----------
 document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', async () => {

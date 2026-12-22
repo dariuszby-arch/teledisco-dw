@@ -17,6 +17,7 @@
     <button class="nav ativo" data-tela="unidade">Dysk</button>
     <button class="nav" data-tela="sync">Synchronizacja</button>
     <button class="nav" data-tela="opcoes">Ustawienia</button>
+    <button class="nav" data-tela="kosz">Kosz</button>
     <button class="nav" data-tela="registro">Dziennik</button>
   </nav>
   <div class="usuario" id="usuario"></div>
@@ -100,6 +101,7 @@
     </div>
     <div class="cartao">
       <h2>Transfery</h2>
+      <p class="dica" id="transferSummary">Brak aktywnych transferów.</p>
       <div id="atividade" class="atividade"><p class="vazio">Brak aktywnych transferów.</p></div>
     </div>
     <div class="aviso oculto" id="avisoWinfsp">
@@ -222,8 +224,24 @@
     </div>
   </section>
 
+  <section id="telaKosz" class="tela oculto">
+    <h1>Kosz</h1>
+    <div class="cartao">
+      <p class="dica">Usunięte z dysku pliki pozostają w Telegramie do trwałego usunięcia. Całe foldery powiązane z kanałami przywraca się w zakładce Synchronizacja. Używaj FIX6 na wszystkich komputerach korzystających z tego indeksu.</p>
+      <p class="sub" id="trashStats"></p>
+      <div id="trashList" class="dw-list"></div>
+    </div>
+    <div class="cartao">
+      <h2>Duplikaty</h2>
+      <p class="dica">Wyszukiwanie wspólnych odnośników Telegrama oraz możliwych duplikatów o tej samej nazwie i rozmiarze. Nie usuwa żadnych plików; zgodność nazwy i rozmiaru nie dowodzi identycznej zawartości.</p>
+      <div class="acoes"><button class="sec" id="btDuplicates">Sprawdź duplikaty</button></div>
+      <pre class="log" id="duplicateResults"></pre>
+    </div>
+  </section>
   <section id="telaRegistro" class="tela oculto">
     <h1>Dziennik</h1>
+    <div class="cartao"><h2>Historia operacji na plikach</h2><p class="dica">Ostatnie 100 operacji na tym komputerze.</p><pre class="log" id="operationHistory"></pre></div>
+    <h2>Dziennik techniczny</h2>
     <pre id="log" class="log"></pre>
   </section>
 

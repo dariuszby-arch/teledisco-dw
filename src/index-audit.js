@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { randomUUID } = require('crypto');
+const dw = require('./dw6');
 
 const batchSize = 100;
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -89,7 +90,8 @@ async function auditIndex(index, storage, { accountId, check = () => {}, progres
   const backupPath = path.join(path.dirname(index.file), 'indice-przed-kontrola-' + Date.now() + '-' + randomUUID() + '.json');
   fs.mkdirSync(path.dirname(backupPath), { recursive: true });
   fs.writeFileSync(backupPath, snapshot, { flag: 'wx', mode: 0o600 });
-  const next = { ...before, rev: revision + 1, nodes: before.nodes.filter(n => !stalePaths.has(n.path)) };
+  const next = { ...before, meta: dw.clone(before.meta), rev: revision + 1, nodes: before.nodes.filter(n => !stalePaths.has(n.path)) };
+  for (const c of stale) { dw.record(next.meta,c.file,true); dw.retire(next.meta,c.file.parts); }
   try {
     index.fromJSON(next);
     index.saveNow();

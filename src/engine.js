@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { IndexStore } = require('./index-store');
+const dw = require('./dw6');
 const { auditIndex } = require('./index-audit');
 const { TelegramStorage } = require('./telegram');
 const { DriveServer } = require('./webdav');
@@ -46,6 +47,8 @@ class Engine {
     this.config = config || {};
     this.saveConfig = saveConfig || (() => {});
     this.logLines = [];
+    this.historyFile = path.join(dataDir, 'historia-operacji.json');
+    try { const h=JSON.parse(fs.readFileSync(this.historyFile,'utf8')); this.history=Array.isArray(h)?h.slice(-300):[]; } catch { this.history=[]; }
     this.log = (...a) => {
       const line = `[${new Date().toLocaleTimeString('pl-PL')}] ` + a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ');
       this.logLines.push(line); if (this.logLines.length > 300) this.logLines.shift();
@@ -96,7 +99,9 @@ class Engine {
       rclone: this.mounter.hasRclone(),
       stats: s,
       indexAudit: this._indexAuditState || null,
-      activity: this._atividadeVisivel(),
+      activity: this._atividadeVisivel().map(a => { const speed = a.done / Math.max(1,(Date.now()-a.started)/1000); return {...a, speed, eta: a.total>0 && speed>0 ? Math.max(0,Math.ceil((a.total-a.done)/speed)) : null}; }),
+      trash: dw.summary(this.index.meta),
+      history: this.user ? this.history.filter(h => h.account === String(this.user.id)).slice(-100).reverse() : [],
       log: this.logLines.slice(-80),
       dataDir: this.dataDir,
       sync: this._syncInfo(),
@@ -111,6 +116,103 @@ class Engine {
   _atividadeVisivel() {
     if (!this.server) return [];
     return [...this.server.active.values()].filter((a) => a.type !== 'baixando' || a.done >= 8 * 1024 * 1024);
+  }
+
+  recordOperation(action, source, destination = '', bytes = null) {
+    if (!this.user) return;
+    this.history.push({account:String(this.user.id), at:Date.now(), action, source, destination, bytes});
+    this.history = this.history.slice(-300);
+    try {
+      fs.mkdirSync(this.dataDir,{recursive:true});
+      const tmp=this.historyFile+'.tmp';
+      fs.writeFileSync(tmp,JSON.stringify(this.history),{mode:0o600}); fs.renameSync(tmp,this.historyFile);
+    } catch (e) { this.log('Nie udało się zapisać historii operacji:',e.message); }
+    this._emit();
+  }
+
+  findDuplicates() {
+    if (!this.user) throw new Error('Najpierw połącz się z Telegramem.');
+    return { confirmed:dw.duplicates(this.index.nodes.values()), candidates:dw.candidates(this.index.nodes.values()) };
+  }
+
+  restoreTrash(id) {
+    if (!this.tg || !this.user) throw new Error('Najpierw połącz się z Telegramem.');
+    if (this._sync || this._audit) throw new Error('Poczekaj na zakończenie synchronizacji lub kontroli.');
+    return this._serial(async () => {
+      if (!this.tg || !this.user || this._parando) throw new Error('Brak połączenia.');
+      const tg=this.tg, account=this.user.id;
+      const check=()=>{if(this.tg!==tg || this.user?.id!==account || this._parando)throw new Error('Zmieniono połączenie z Telegramem.');};
+      const remote=await tg.findLatestIndex(this.config.lastBackupMsgId);
+      check();
+      if(this.config.lastBackupMsgId && !remote)throw new Error('Nie można potwierdzić najnowszego indeksu Telegrama.');
+      if(remote && !remote.igual)this._aplicarRemoto(remote);
+      const e=this.index.meta.dw6?.trash?.[id];
+      if(!e || e.status!=='trash')throw new Error('Element kosza już się zmienił.');
+      const groups=new Map();
+      for(const n of e.nodes)for(const pt of n.parts||[]){
+        if(pt.chat && pt.chat.type!=='self' && !(pt.dono && pt.chat.type==='channel'))continue;
+        const key=pt.chat ? pt.chat.type+':'+(pt.chat.id||''):'tdc';
+        if(!groups.has(key))groups.set(key,{ref:pt.chat||null,ids:new Set()});
+        groups.get(key).ids.add(pt.msgId);
+      }
+      for(const g of groups.values()){
+        await tg.verifyIndexAccess(g.ref,account);check();
+        const ids=[...g.ids];
+        for(let i=0;i<ids.length;i+=100){
+          const batch=ids.slice(i,i+100), present=await tg.verifyIndexMessages(g.ref,batch,account);check();
+          if(batch.some(x=>present.get(x)!==true))throw new Error('Niektóre wiadomości usunięto poza programem lub są niedostępne. Element pozostawiono w koszu.');
+        }
+      }
+      if(this.index.meta.dw6?.trash?.[id]!==e)throw new Error('Element kosza już się zmienił.');
+      const p=this.index.restoreTrash(id);
+      this.recordOperation('Odzyskano z kosza',p);
+      this.log('Przywrócono z kosza:',p,'W razie potrzeby odśwież katalog dysku.');
+      return p;
+    });
+  }
+
+  purgeTrash(id) {
+    if (!this.tg || !this.user || !this.server) throw new Error('Najpierw połącz się z Telegramem.');
+    if (this._sync || this._audit || this._backingUp) throw new Error('Poczekaj na zakończenie bieżącej operacji.');
+    return this._serial(async () => {
+      const tg=this.tg, account=this.user?.id, server=this.server;
+      const check=()=>{if (!tg || !account || !server || this.tg!==tg || this.user?.id!==account || this._parando || server.active.size) throw new Error('Zakończ transfery i upewnij się, że Telegram jest połączony.');};
+      check();
+      const remote=await tg.findLatestIndex(this.config.lastBackupMsgId);
+      check();
+      if (this.config.lastBackupMsgId && !remote) throw new Error('Nie można potwierdzić najnowszego indeksu Telegrama.');
+      if (remote && !remote.igual) this._aplicarRemoto(remote);
+      const entry=this.index.meta.dw6?.trash?.[id];
+      if (!entry || entry.status!=='trash') throw new Error('Element kosza już się zmienił.');
+      const groups=new Map();
+      for (const n of entry.nodes) for (const pt of n.parts || []) {
+        if (pt.chat && (!pt.dono || pt.chat.type!=='channel')) continue;
+        groups.set(pt.chat ? 'c'+pt.chat.id : 'tdc', pt.chat || null);
+      }
+      for (const ref of groups.values()) { await tg.verifyIndexAccess(ref,account); check(); }
+      // Save pre-operation recovery index locally before making any change.
+      const backup=path.join(this.dataDir,'indice-przed-oproznieniem-'+Date.now()+'-'+crypto.randomUUID()+'.json');
+      fs.writeFileSync(backup,JSON.stringify(this.index.toJSON()),{flag:'wx',mode:0o600});
+      const removed=this.index.forgetTrash(id);
+      try {
+        const json=dw.clone(this.index.toJSON());
+        const msgId=await tg.backupIndex(json);
+        check();
+        this.config.lastBackupMsgId=msgId; this.saveConfig(this.config); this._gravarBase(json);
+      } catch(e) {
+        // No remote file deletion was attempted; retain the entry and publish the restored state later.
+        const cur=this.index.meta.dw6?.trash?.[id];
+        if(cur?.status==='purged') {
+          dw.data(this.index.meta).trash[id]={...entry,at:Math.max(Date.now(),cur.at+1)};
+          this.index.changed(); this.index.saveNow();
+        }
+        throw new Error('Nie udało się bezpiecznie zapisać indeksu. Nie usunięto wiadomości: '+e.message);
+      }
+      const result=await server._deleteOrphans(removed.parts.filter(p=>!p.chat || (p.dono && p.chat.type==='channel')));
+      this.recordOperation('Usunięto z kosza',removed.path);
+      if (result?.errors) this.log('Nie wszystkie wiadomości udało się usunąć. Możliwe pozostawienie części plików w Telegramie.');
+      return {deleted:result?.deleted||0, errors:result?.errors||0};
+    });
   }
 
   _newClient(session) {
@@ -362,7 +464,21 @@ class Engine {
   _gravarBase(json) { try { fs.writeFileSync(this._arqBase(), JSON.stringify(json)); } catch {} }
 
   /** Junta o índice que outro computador salvou no canal com o deste computador. */
+  _localIndexBackup(force=false) {
+    if (!this.index.rev || (!force && Date.now()-(this._lastLocalBackup||0)<30*60*1000)) return;
+    try {
+      const dir=path.join(this.dataDir,'kopie-indeksu');
+      fs.mkdirSync(dir,{recursive:true});
+      const name='dw6-indice-'+Date.now()+'-'+crypto.randomUUID()+'.json';
+      fs.writeFileSync(path.join(dir,name),JSON.stringify(this.index.toJSON()),{flag:'wx',mode:0o600});
+      this._lastLocalBackup=Date.now();
+      const names=fs.readdirSync(dir).filter(n=>/^dw6-indice-\d+-[a-f0-9-]+\.json$/.test(n)).sort().reverse();
+      for(const n of names.slice(8))fs.rmSync(path.join(dir,n),{force:true});
+    } catch(e) { this.log('Nie udało się utworzyć lokalnej kopii indeksu:',e.message); }
+  }
+
   _aplicarRemoto(remoto) {
+    this._localIndexBackup();
     const { json, igualAoRemoto } = mesclarIndices(this._lerBase(), this.index.toJSON(), remoto.data);
     const antes = this.index.stats().files;
     this.index.fromJSON(json);
@@ -552,7 +668,7 @@ class Engine {
       await this.pastas.processarPendentes();
       await this.pastas.detectar();
       await this.pastas.importar();
-      if (completo) await this.pastas.verificarApagados();
+      // Automatic synchronization imports new references only. The explicit FIX4 audit verifies deletions safely.
       this._emit();
     });
   }
@@ -577,8 +693,8 @@ class Engine {
     this.token = crypto.randomBytes(24).toString('hex');
     const pa = this.pastas;
     this.server = new DriveServer({
-      index: this.index, storage: this.tg, token: this.token, log: this.log, onActivity: () => this._emit(),
-      ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); } },
+      index: this.index, storage: this.tg, token: this.token, log: this.log, onActivity: () => this._emit(), onOperation: (...a) => this.recordOperation(...a),
+      ganchos: { kosz: true, chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); } },
     });
     await this.server.listen(0);
     this.log('Serwer lokalny gotowy na porcie', this.server.port);
@@ -690,8 +806,9 @@ class Engine {
         const remoto = await this.tg.findLatestIndex(this.config.lastBackupMsgId);
         if (remoto && !remoto.igual) this._aplicarRemoto(remoto);
       } catch (e) { this.log('Nie udało się sprawdzić indeksu kanału:', e.message); }
+      this._localIndexBackup();
       const old = this.config.lastBackupMsgId;
-      const json = this.index.toJSON();
+      const json = dw.clone(this.index.toJSON());
       const id = await this.tg.backupIndex(json);
       clearTimeout(this._backupTimer); this._backupTimer = null;
       this.config.lastBackupMsgId = id;

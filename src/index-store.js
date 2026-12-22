@@ -3,6 +3,8 @@
 // Guardado em JSON local e com backup no próprio canal (ver telegram.js).
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
+const dw = require('./dw6');
 
 function norm(p) {
   p = String(p || '/').replace(/\\/g, '/');
@@ -129,13 +131,17 @@ class IndexStore {
     if (old && old.type === 'dir') throw Object.assign(new Error('To jest folder'), { code: 'EISDIR' });
     const now = Date.now();
     const node = { path: old ? old.path : n, type: 'file', size, parts, mtime: mtime || now, ctime: old ? old.ctime : now };
-    if (old) this.nodes.set(keyOf(n), node); else this._insert(node);
+    if (old) {
+      if (dw.identity(old) !== dw.identity(node)) { dw.record(this.meta, old, true); dw.retire(this.meta, old.parts); }
+      this.nodes.set(keyOf(n), node);
+    } else this._insert(node);
+    if (dw.pathRemoved(this.meta, node)) dw.record(this.meta, node, false);
     this.changed();
     return old ? old.parts || [] : [];
   }
 
   /** Remove arquivo ou pasta (recursivo). Retorna todas as partes removidas. */
-  remove(p) {
+  remove(p, { remember = true } = {}) {
     const k = keyOf(p);
     if (k === '/') throw Object.assign(new Error('Nie można usunąć katalogu głównego'), { code: 'EPERM' });
     const node = this.nodes.get(k);
@@ -145,7 +151,10 @@ class IndexStore {
       const nd = this.nodes.get(key);
       if (!nd) return;
       if (nd.type === 'dir') for (const c of [...(this.children.get(key) || [])]) walk(c);
-      else removed.push(...(nd.parts || []));
+      else {
+        removed.push(...(nd.parts || []));
+        if (remember) { dw.record(this.meta, nd, true); dw.retire(this.meta, nd.parts); }
+      }
       this.nodes.delete(key);
       this.children.delete(key);
     };
@@ -166,6 +175,7 @@ class IndexStore {
     }
     const parent = this.get(parentOf(dst));
     if (!parent || parent.type !== 'dir') throw Object.assign(new Error('Folder docelowy nie istnieje'), { code: 'ENOENT' });
+    if (keyOf(from).startsWith(keyOf(dst) + '/')) throw Object.assign(new Error('Nie można nadpisać folderu nadrzędnego'), { code: 'EINVAL' });
     let removed = [];
     const existing = this.get(dst);
     if (existing && keyOf(dst) !== keyOf(from)) {
@@ -183,11 +193,15 @@ class IndexStore {
     walk(srcKey);
     const srcPath = src.path;
     // remove da árvore
-    for (const nd of items) { this.nodes.delete(keyOf(nd.path)); this.children.delete(keyOf(nd.path)); }
+    for (const nd of items) {
+      dw.record(this.meta, nd, true);
+      this.nodes.delete(keyOf(nd.path)); this.children.delete(keyOf(nd.path));
+    }
     this.children.get(keyOf(parentOf(srcPath)))?.delete(srcKey);
     // reinsere com novo caminho (pais antes dos filhos)
     for (const nd of items) {
       nd.path = dst + nd.path.slice(srcPath.length);
+      dw.record(this.meta, nd, false);
       this._insert(nd);
     }
     this.changed();
@@ -198,6 +212,9 @@ class IndexStore {
     const src = this.get(from);
     if (!src) throw Object.assign(new Error('Źródło nie istnieje'), { code: 'ENOENT' });
     const dst = norm(to);
+    if (keyOf(from) === keyOf(dst) || keyOf(dst).startsWith(keyOf(from) + '/') || keyOf(from).startsWith(keyOf(dst) + '/')) throw Object.assign(new Error('Nieprawidłowe miejsce docelowe kopii'), { code: 'EINVAL' });
+    const parent = this.get(parentOf(dst));
+    if (!parent || parent.type !== 'dir') throw Object.assign(new Error('Folder docelowy nie istnieje'), { code: 'ENOENT' });
     let removed = [];
     if (this.get(dst)) {
       if (!overwrite) throw Object.assign(new Error('Miejsce docelowe już istnieje'), { code: 'EEXIST' });
@@ -214,6 +231,7 @@ class IndexStore {
     for (const nd of items) {
       const copy = JSON.parse(JSON.stringify(nd));
       copy.path = dst + nd.path.slice(srcPath.length);
+      dw.record(this.meta, copy, false);
       this._insert(copy); // cópia compartilha as mesmas mensagens (sem reenviar)
     }
     this.changed();
@@ -224,7 +242,47 @@ class IndexStore {
   usedTags() {
     const s = new Set();
     for (const n of this.nodes.values()) if (n.type === 'file') for (const pt of n.parts || []) s.add(tagParte(pt));
-    return s;
+    return dw.trashTags(this.meta, s);
+  }
+
+  // Explicit deletion from the mounted drive: keep original references and paths, not a second upload.
+  trash(p) {
+    const n = this.get(p);
+    if (!n || keyOf(p) === '/') throw Object.assign(new Error('Nie można przenieść tego elementu do kosza'), { code: 'EINVAL' });
+    const nodes = [];
+    const walk = nd => { nodes.push(dw.clone(nd)); if (nd.type === 'dir') for (const c of this.list(nd.path)) walk(c); };
+    walk(n);
+    const id = crypto.randomUUID();
+    dw.data(this.meta).trash[id] = { id, path: n.path, at: Date.now(), status: 'trash', nodes };
+    this.remove(p);
+    this.saveNow();
+    return id;
+  }
+
+  restoreTrash(id) {
+    const e = this.meta.dw6?.trash?.[id];
+    if (!e || e.status !== 'trash' || !Array.isArray(e.nodes)) throw new Error('Nie znaleziono elementu kosza.');
+    const parent = this.get(parentOf(e.path));
+    if (!parent || parent.type !== 'dir') throw new Error('Odtwórz najpierw folder nadrzędny: ' + parentOf(e.path));
+    if (e.nodes.some(n => this.get(n.path))) throw new Error('Istnieje już element o tej nazwie. Zmień jego nazwę przed odzyskaniem.');
+    for (const n of e.nodes.slice().sort((a,b)=>a.path.length-b.path.length)) {
+      const copy=dw.clone(n);
+      this._insert(copy); dw.record(this.meta, copy, false);
+    }
+    const p=e.path;
+    dw.data(this.meta).trash[id] = { id, path:p, at: Math.max(Date.now(),e.at+1), status:'restored' };
+    this.changed(); this.saveNow();
+    return p;
+  }
+
+  forgetTrash(id) {
+    const e = this.meta.dw6?.trash?.[id];
+    if (!e || e.status !== 'trash' || !Array.isArray(e.nodes)) throw new Error('Nie znaleziono elementu kosza.');
+    const parts = e.nodes.flatMap(n=>n.parts || []);
+    dw.retire(this.meta, parts);
+    dw.data(this.meta).trash[id] = { id, path:e.path, at:Math.max(Date.now(),e.at+1), status:'purged' };
+    this.changed(); this.saveNow();
+    return { path:e.path, parts };
   }
 
   stats() {
