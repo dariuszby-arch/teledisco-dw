@@ -1,3 +1,5 @@
 # FIX13 CONFLICT GUARD TEST
 
 Bazą pozostaje FIX12 INTEGRITY TEST. Podczas aktywnych transferów, zapisu indeksu i oczekujących zapisów Rclone (metadane Dirty) blokowane są ręczne operacje zmieniające strukturę i ustawienia, również w IPC. Blokada wyłączna przy kontroli/synchronizacji/konfiguracji powoduje tymczasowy WebDAV 503 dla nowych żądań modyfikujących (klient musi ponowić). Odczyty i log pozostają dostępne. Automatyczny zapis bezpiecznej kopii indeksu pozostaje aktywny podczas kopiowania; scalanie obcego indeksu jest odraczane w razie transferu. Nie gwarantuje to wykrycia zapisu, którego klient nie zgłosił jeszcze ani w WebDAV, ani w metadanych cache. Nadal używać tylko jednego klienta TeleDisco i zachować lokalne pliki. Fizyczne kasowanie wiadomości pozostaje wyłączone jak w FIX12. Testy z symulowanym Telegramem i lokalnym WebDAV; wymagane próby na rzeczywistym koncie.
+
+Automatyczne czyszczenie cache po montowaniu zostało wyłączone w obu systemach, aby nie ryzykować usunięcia danych oczekujących na wysłanie. Może zwiększać zużycie dysku lokalnego; nie usuwać ręcznie plików VFS, dopóki nie zweryfikowano kolejki.

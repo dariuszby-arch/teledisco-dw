@@ -780,7 +780,8 @@ class Engine {
     const r = await this.mounter.mount({ letter: this.config.letter || 'T', port: this.server.port, token: this.token, label: 'TeleDisco', cacheSizeGB: this.config.cacheSizeGB, comCache: this.modoEnvio() === 'cache' });
     this.status = 'montado';
     if (r.mode === 'rclone' && this.config.miniaturas !== false) this.miniaturas.iniciar();
-    this._limparDisco(r.mode === 'rclone');
+    // FIX13: do not clean any VFS cache after mounting. Dirty or open writes may still need it.
+    this.log('FIX13: automatyczne czyszczenie cache po montowaniu wyłączone w wersji testowej.');
     this.log(`Dysk ${r.letter}: zamontowany (${r.mode === 'rclone' ? 'tryb pełny' : 'tryb natywny'}).`);
     this._emit();
     return this.state();
