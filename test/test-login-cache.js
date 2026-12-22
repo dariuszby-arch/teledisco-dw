@@ -16,12 +16,30 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let gravado = null;
   const e = new Engine({ dataDir: path.join(tmp, 'd1'), rclonePath: 'x', config: { ...salvo }, saveConfig: (c) => { gravado = { ...c }; } });
   assert.strictEqual(e.state().status, 'reconectando', 'abre já reconectando (não mostra QR)');
-  // FIX2: brak ustawienia oznacza pełny cache; wyraźny wybór trybu bezpośredniego jest respektowany.
+  // FIX3: brak ustawienia oznacza pełny cache; dawny identyfikator 'direto' oznacza cache zapisu.
   assert.strictEqual(e.state().modoEnvio, 'cache');
   e.mounter.letter = 'Z';
   assert.strictEqual(e.setOpcoesCache({ modoEnvio: 'cache' }), false);
   assert.strictEqual(e.setOpcoesCache({ modoEnvio: 'direto' }), true);
   assert.strictEqual(e.state().modoEnvio, 'direto');
+  const { rcloneCacheArgs, hasPendingWrites } = require('../src/mount');
+  for (const [mode, expected] of [[undefined, 'full'], [true, 'full'], [false, 'writes']]) {
+    const args = rcloneCacheArgs(mode, 7);
+    assert(args.includes('--vfs-cache-mode=' + expected));
+    assert(args.includes('--vfs-cache-max-size=7G'));
+    assert(args.includes('--vfs-write-back=3s'));
+    assert(!args.includes('--vfs-cache-mode=off'));
+  }
+  const pendingDir = path.join(tmp, 'pending');
+  assert.strictEqual(await hasPendingWrites(pendingDir), false);
+  const meta = path.join(pendingDir, 'vfsMeta', 'test');
+  fs.mkdirSync(meta, { recursive: true });
+  const metaFile = path.join(meta, 'file');
+  fs.writeFileSync(metaFile, JSON.stringify({ Dirty: true }));
+  assert.strictEqual(await hasPendingWrites(pendingDir), true);
+  fs.writeFileSync(metaFile, JSON.stringify({ Dirty: false }));
+  assert.strictEqual(await hasPendingWrites(pendingDir), false);
+  assert.strictEqual(e.setOpcoesCache({ pastaCache: path.join(tmp, 'new-cache') }), true);
   const direct = new Engine({ dataDir: path.join(tmp, 'direct'), rclonePath: 'x', config: { modoEnvio: 'direto' } });
   assert.strictEqual(direct.state().modoEnvio, 'direto');
   assert.strictEqual(e.setOpcoesCache({ modoEnvio: 'cache' }), true);
