@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { IndexStore } = require('./index-store');
+const { auditIndex } = require('./index-audit');
 const { TelegramStorage } = require('./telegram');
 const { DriveServer } = require('./webdav');
 const { Mounter, winfspInstalled, freeLetters, limparCacheAntigo } = require('./mount');
@@ -98,6 +99,7 @@ class Engine {
       winfsp: winfspInstalled(),
       rclone: this.mounter.hasRclone(),
       stats: s,
+      indexAudit: this._indexAuditState || null,
       activity: this._atividadeVisivel(),
       log: this.logLines.slice(-80),
       dataDir: this.dataDir,
@@ -460,8 +462,44 @@ class Engine {
     return this._syncInfo();
   }
 
+  /** Kontrola indeksu bez importowania rozmów i bez kasowania wiadomości w Telegramie. */
+  verificarIndice() {
+    if (this._audit) return this._audit;
+    if (this._sync) return Promise.reject(new Error('Poczekaj na zakończenie synchronizacji.'));
+    const tg = this.tg, accountId = this.user?.id;
+    if (!tg || !tg.peer || !accountId) return Promise.reject(new Error('Najpierw połącz się z Telegramem.'));
+    const guard = () => {
+      if (this.tg !== tg || this._parando || this.user?.id !== accountId || !tg.peer) throw new Error('Kontrola przerwana. Indeks pozostawiono bez zmian.');
+      if (this.server && [...this.server.active.values()].some(a => a.type === 'enviando')) throw new Error('Poczekaj na zakończenie wysyłania plików i spróbuj ponownie.');
+    };
+    this._indexAuditState = { running: true, checked: 0, total: 0 };
+    this._emit();
+    this._audit = this._serial(async () => {
+      try {
+        const result = await auditIndex(this.index, tg, {
+          accountId,
+          check: guard,
+          progress: p => { this._indexAuditState = { running: true, ...p }; this._emit(); },
+        });
+        this._indexAuditState = { running: false, result };
+        this.log('Kontrola indeksu zakończona. Sprawdzone wiadomości:', result.checkedMessages, 'usunięte wpisy:', result.removedFiles, 'pominięte pliki:', result.skippedFiles);
+        if (result.backup) this.log('Kopia indeksu sprzed kontroli:', result.backup);
+        return result;
+      } catch (e) {
+        const details = e.errorMessage || e.message || String(e);
+        const seconds = Number(e.seconds || details.match(/FLOOD_WAIT_(\d+)/i)?.[1]);
+        const wait = /FLOOD/i.test(details) ? (seconds > 0 ? ' Telegram wymaga odczekania ' + seconds + ' s.' : ' Telegram ograniczył liczbę zapytań. Spróbuj później.') : '';
+        this._indexAuditState = { running: false, error: 'Kontrola nie została ukończona. Indeks nie został oczyszczony.' + wait };
+        this.log(this._indexAuditState.error, wait ? '' : details);
+        throw new Error(this._indexAuditState.error + (wait ? '' : ' ' + details));
+      } finally { this._audit = null; this._emit(); }
+    });
+    return this._audit;
+  }
+
   /** Traz para a unidade os arquivos novos das conversas marcadas. */
   sincronizar() {
+    if (this._audit) return Promise.reject(new Error('Poczekaj na zakończenie kontroli indeksu.'));
     if (this._sync) return this._sync;
     this._sync = (async () => {
       try {
@@ -491,18 +529,18 @@ class Engine {
   _iniciarTimers() {
     this._pararTimers();
     this._parando = false;
-    this._tBusca = setInterval(() => { if (!this._sync) this.buscarMudancas().catch((e) => this.log('Nie udało się pobrać zmian:', e.message)); }, 60 * 1000);
+    this._tBusca = setInterval(() => { if (!this._sync && !this._audit) this.buscarMudancas().catch((e) => this.log('Nie udało się pobrać zmian:', e.message)); }, 60 * 1000);
     // sincronização automática: a cada X minutos ou todo dia num horário (Sincronizar > agenda)
     this._inicioTimers = Date.now();
     const auto = () => {
       const prox = this._proximaSync();
-      if (prox === null || Date.now() < prox || this._sync || !this._syncInfo().marcadas) return;
+      if (prox === null || Date.now() < prox || this._sync || this._audit || !this._syncInfo().marcadas) return;
       this._ultimaAuto = Date.now();
       this.sincronizar().catch(() => {});
     };
     this._tSync = setInterval(auto, 30 * 1000);
     this._tSync1 = setTimeout(auto, 21 * 1000);
-    const pastas = () => { if (!this._sync) this.cicloPastas(false).catch((e) => this.log('Foldery:', e.errorMessage || e.message)); };
+    const pastas = () => { if (!this._sync && !this._audit) this.cicloPastas(false).catch((e) => this.log('Foldery:', e.errorMessage || e.message)); };
     this._tPastas = setInterval(pastas, 2 * 60 * 1000);
     this._tPastas1 = setTimeout(pastas, 10 * 1000);
   }
