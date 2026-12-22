@@ -50,13 +50,28 @@ class IndexStore {
   }
 
   fromJSON(data) {
-    this._reset();
-    this.rev = data.rev || 0;
-    this.meta = data.meta && typeof data.meta === 'object' ? data.meta : {};
-    const list = (data.nodes || []).slice().sort((a, b) => a.path.length - b.path.length);
-    for (const n of list) {
-      if (n.path === '/') continue;
-      this._insert(n);
+    // Build the replacement tree separately. A malformed remote index must never
+    // leave the live directory tree half-replaced.
+    if (!data || !Array.isArray(data.nodes) || !data.nodes.every(n => n && typeof n.path === 'string' && ['file','dir'].includes(n.type)))
+      throw new Error('Nieprawidłowa struktura indeksu.');
+    const before = { nodes: this.nodes, children: this.children, meta: this.meta, rev: this.rev };
+    this.nodes = new Map(); this.children = new Map();
+    try {
+      this._reset();
+      this.rev = data.rev || 0;
+      this.meta = data.meta && typeof data.meta === 'object' ? data.meta : {};
+      const list = data.nodes.slice().sort((a, b) => a.path.length - b.path.length);
+      const seen = new Set();
+      for (const n of list) {
+        const k = keyOf(n.path);
+        if (k === '/') continue;
+        if (seen.has(k)) throw new Error('Powielona ścieżka w indeksie: ' + n.path);
+        seen.add(k);
+        this._insert(n);
+      }
+    } catch (e) {
+      Object.assign(this, before);
+      throw e;
     }
   }
 
@@ -108,6 +123,7 @@ class IndexStore {
     const now = Date.now();
     const node = { path: n, type: 'dir', mtime: now, ctime: now };
     this._insert(node);
+    if (dw.pathRemoved(this.meta, node)) dw.record(this.meta, node, false);
     if (!silent) this.changed(); else this.rev++;
     return node;
   }
@@ -153,8 +169,10 @@ class IndexStore {
       if (nd.type === 'dir') for (const c of [...(this.children.get(key) || [])]) walk(c);
       else {
         removed.push(...(nd.parts || []));
-        if (remember) { dw.record(this.meta, nd, true); dw.retire(this.meta, nd.parts); }
+        if (remember) dw.retire(this.meta, nd.parts);
       }
+      // Explicit detach removes only paths; keep Telegram messages available for explicit recovery.
+      dw.record(this.meta, nd, true);
       this.nodes.delete(key);
       this.children.delete(key);
     };

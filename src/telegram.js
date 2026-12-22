@@ -738,7 +738,7 @@ class TelegramStorage {
         m?.media?.document?.attributes?.some(a=>a.fileName===INDEX_FILE_NAME));
       if(found)best=found;
     }
-    if (!best) return null;
+    if (!best || (conhecido && Number(best.id) < Number(conhecido))) return null;
     if (conhecido && Number(best.id) === Number(conhecido)) return { msgId: best.id, igual: true };
     const buf = await this.client.downloadMedia(best, {});
     const data = JSON.parse(Buffer.from(buf).toString('utf8'));

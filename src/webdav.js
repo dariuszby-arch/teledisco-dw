@@ -43,6 +43,7 @@ class DriveServer {
     this.port = 0;
     this.carenciaApagar = 2 * 60 * 1000; // versão antiga de um arquivo substituído: apaga depois de 2 min
     this.readIdleMs=30000; // per chunk; continuous long transfers are not time-limited
+    this.writeOps = 0; this.writeEpoch = 0; this.lastWriteAt = 0;
     this.active = new Map(); // id -> {type, name, done, total}
   }
 
@@ -91,6 +92,16 @@ class DriveServer {
     const p = this._pathOf(req);
     res.setHeader('DAV', '1,2');
     res.setHeader('MS-Author-Via', 'DAV');
+    const writing = ['PUT', 'DELETE', 'MKCOL', 'MOVE', 'COPY', 'LOCK', 'PROPPATCH'].includes(req.method);
+    if (writing) { this.writeOps++; this.writeEpoch++; this.lastWriteAt = Date.now(); }
+    try {
+      return await this._dispatch(req, res, p);
+    } finally {
+      if (writing) { this.writeOps--; this.writeEpoch++; this.lastWriteAt = Date.now(); }
+    }
+  }
+
+  async _dispatch(req, res, p) {
     switch (req.method) {
       case 'OPTIONS':
         res.writeHead(200, { Allow: 'OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, MOVE, COPY, LOCK, UNLOCK' });

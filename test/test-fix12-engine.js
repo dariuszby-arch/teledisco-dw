@@ -1,0 +1,25 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const os=require('node:os');
+const path=require('node:path');
+const {Engine}=require('../src/engine');
+const {IndexStore}=require('../src/index-store');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'td-fix12-engine-'));
+const defer=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
+(async()=>{
+ const e=Object.create(Engine.prototype);e.dataDir=dir;e.config={};e.saveConfig=()=>{};e.log=()=>{};e._emit=()=>{};e._localIndexBackup=()=>{};e._gravarBase=()=>{};
+ e.index=new IndexStore(path.join(dir,'index.json'));e.server={writeOps:0,writeEpoch:0,active:new Map(),lastWriteAt:0};e.mounter={letter:'T'};
+ let scheduled=0,applied=0; e._scheduleBackup=()=>{scheduled++;};e._aplicarRemoto=()=>{applied++;};
+ const look=defer(),looking=defer();e.tg={peer:{},findLatestIndex:async()=>{looking.resolve();return await look.promise;}};
+ const checking=e.buscarMudancas();await looking.promise;e.server.writeEpoch++;e.server.writeOps++;look.resolve({msgId:10,data:{nodes:[]}});
+ assert.equal(await checking,false);assert.equal(applied,0,'a foreground write invalidates an in-flight remote merge');
+ assert.equal(await e.backupNow(),false);assert.equal(scheduled,1,'busy backup is deferred');
+ e.server.writeOps=0;e.server.lastWriteAt=0;e.server.writeEpoch++;
+ const upload=defer(),started=defer();e.tg.findLatestIndex=async()=>null;e.tg.backupIndex=async()=>{started.resolve();return await upload.promise;};
+ e.index.mkdirp('/old');const save=e.backupNow();await started.promise;
+ e.index.mkdirp('/new');e.server.writeEpoch+=2;upload.resolve(11);
+ assert.equal(await save,true);assert.equal(e.config.lastBackupMsgId,11);assert.equal(scheduled,2,'changes during a backup must retain the follow-up backup');assert(e.index.get('/new'));
+ e.index.saveNow();
+ console.log('OK: FIX12 deferred remote merge and backup, concurrent changes stay queued');
+})().catch(err=>{console.error(err);process.exitCode=1;}).finally(()=>fs.rmSync(dir,{recursive:true,force:true}));

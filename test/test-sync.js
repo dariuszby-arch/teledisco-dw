@@ -77,7 +77,7 @@ const tg = {
   const remoto = mk([f('/a.txt', 1), f('/b.txt', 2), f('/c.txt', 3), f('/remoto.txt', 5)], { sync: { chats: { self: { on: true, lastId: 50, at: 2 } } } }); // apagou P, criou remoto
   const { json, igualAoRemoto } = mesclarIndices(base, local, remoto);
   const paths = json.nodes.map((n) => n.path).sort();
-  assert.deepStrictEqual(paths, ['/P/local.txt', '/a.txt', '/c.txt', '/remoto.txt']);
+  assert.deepStrictEqual(paths, ['/P', '/P/local.txt', '/a.txt', '/b.txt', '/c.txt', '/remoto.txt'], 'absence alone cannot delete an indexed entry');
   assert.strictEqual(json.nodes.find((n) => n.path === '/c.txt').parts[0].msgId, 33, 'mudança local mantida');
   assert.strictEqual(json.meta.sync.chats.self.lastId, 50);
   assert.strictEqual(igualAoRemoto, false);

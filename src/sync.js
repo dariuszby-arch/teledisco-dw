@@ -66,11 +66,13 @@ async function importarConversas(tg, index, conversas, { log, progresso, cancela
     let maior = c.lastId || 0, novos = 0, vistos = 0;
     if (progresso) progresso({ conversa: c.title, novos: 0, vistos: 0 });
     for await (const { msg, info } of tg.varrerMidia(c.ref, c.lastId || 0)) {
-      if (cancelado && cancelado()) break;
+      if (cancelado && cancelado()) return total; // iterator is newest-first; do not advance cursor on interruption
       vistos++;
       maior = Math.max(maior, msg.id);
       if (revision !== index.rev) { conhecidas = index.usedTags(); revision = index.rev; }
       if (!info || conhecidas.has(ck + ':' + msg.id) || dw.blocked(index.meta, ck + ':' + msg.id)) continue;
+      // Drive-owned messages already have authoritative locations in the index.
+      if (/^(📁 |🔒 )/.test(String(msg.message || ''))) continue;
       const dir = `${pasta}/${categoria(info.name, info.mime)}`;
       index.mkdirp(dir, true);
       const p = caminhoLivre(index, `${dir}/${nomeSeguro(info.name, 'arquivo_' + msg.id)}`);
@@ -90,7 +92,7 @@ async function importarConversas(tg, index, conversas, { log, progresso, cancela
 }
 
 // ---------- mesclagem entre computadores ----------
-const assinatura = (n) => (!n ? null : n.type === 'dir' ? 'd' : JSON.stringify([n.size, n.parts, n.mtime]));
+const assinatura = (n) => (!n ? null : n.type === 'dir' ? JSON.stringify(['dir', n.ctime || 0]) : JSON.stringify([n.size, n.parts, n.mtime]));
 
 function mesclarMeta(base, local, remoto) {
   const out = { ...(remoto || {}), ...(local || {}) };
@@ -133,8 +135,8 @@ function mesclarIndices(base, local, remoto) {
     const sb = assinatura(b), sl = assinatura(l), sr = assinatura(r);
     let pega = null;
     if (l && r) pega = sl === sr ? l : sl === sb ? r : sr === sb ? l : ((r.mtime || 0) > (l.mtime || 0) ? r : l);
-    else if (l) pega = b && sl === sb ? null : l;       // apagado no outro computador
-    else pega = b && sr === sb ? null : r;              // apagado neste computador
+    else if (l) pega = l; // An omitted path is not a confirmed deletion.
+    else pega = r;       // Explicit tombstones below are the only removal evidence.
     if (pega) out.set(k, pega);
   }
   const meta = mesclarMeta(base?.meta, local?.meta, remoto?.meta);
