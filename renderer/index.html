@@ -80,9 +80,9 @@
         <small id="discoUso">∞ wolnego miejsca</small>
       </div>
       <div class="disco-acoes">
-        <label class="letra">Litera dysku<select id="letra"></select></label>
+        <label class="letra">Folder dysku<input id="letra" readonly></label>
         <button class="prim" id="btMontar">Zamontuj dysk</button>
-        <button class="sec oculto" id="btAbrir">Otwórz w Eksploratorze</button>
+        <button class="sec oculto" id="btAbrir">Otwórz w Thunarze</button>
         <button class="sec oculto" id="btDesmontar">Odmontuj</button>
       </div>
     </div>
@@ -99,8 +99,8 @@
       <div id="atividade" class="atividade"><p class="vazio">Brak aktywnych transferów.</p></div>
     </div>
     <div class="aviso oculto" id="avisoWinfsp">
-      <span>Brakuje składnika <b>WinFsp</b>: bez niego obsługiwane są tylko pliki do 50 MB. Jest dołączony do programu; wystarczy go zainstalować (Windows poprosi o zgodę).</span>
-      <button class="prim" id="btWinfsp">Zainstaluj WinFsp</button>
+      <span>Brak dostępu do <b>FUSE</b>. Instalator DEB pobiera pakiet fuse3 automatycznie. Jeśli używasz AppImage, zainstaluj fuse3 z menedżera pakietów MX.</span>
+      <button class="prim" id="btWinfsp">Sprawdź FUSE</button>
     </div>
   </section>
 
@@ -109,7 +109,7 @@
     <p class="sub">Udostępnia na dysku pliki już zapisane w Telegramie, uporządkowane w folderach. Nic nie jest przesyłane ponownie ani nie zajmuje dodatkowego miejsca.</p>
     <div class="cartao">
       <h2>Struktura dysku</h2>
-      <p class="dica caminho">TeleDisco\Telegram\<b>Nazwa rozmowy</b>\Fotos (zdjęcia) · Vídeos (filmy) · Músicas (muzyka) · Documentos (dokumenty) · Programas · Compactados (archiwa) · Outros (inne)</p>
+      <p class="dica caminho">TeleDisco/Telegram/<b>Nazwa rozmowy</b>/Fotos (zdjęcia) · Vídeos (filmy) · Músicas (muzyka) · Documentos (dokumenty) · Programas · Compactados (archiwa) · Outros (inne)</p>
       <p class="dica">Usunięcie pliku z tego folderu usuwa go tylko z dysku; oryginalna wiadomość pozostaje w Telegramie. Naklejki, GIF-y, wiadomości głosowe i okrągłe filmy są pomijane.</p>
       <div class="sync-status" id="syncStatus">Jeszcze nie zsynchronizowano.</div>
       <div class="barra oculto" id="syncBarra"><i class="anda"></i></div>
@@ -157,26 +157,24 @@
     <h1>Ustawienia</h1>
     <div class="cartao">
       <label class="chave"><input type="checkbox" id="optAutoMount"> Montuj dysk automatycznie po uruchomieniu</label>
-      <label class="chave"><input type="checkbox" id="optAutoStart"> Uruchamiaj wraz z Windows (w zasobniku systemowym)</label>
+      <label class="chave"><input type="checkbox" id="optAutoStart"> Uruchamiaj wraz z systemem (w zasobniku systemowym)</label>
       <h2>Sposób przesyłania plików do Telegrama</h2>
-      <label class="chave opcao"><input type="radio" name="modoEnvio" value="direto"><span><b>Przesyłanie bezpośrednie (zalecane)</b><br><small>Plik jest przesyłany bezpośrednio do Telegrama podczas kopiowania. Nie jest zapisywany na dysku C:. Postęp kopiowania odpowiada rzeczywistej szybkości przesyłania, dlatego może to potrwać dłużej.</small></span></label>
+      <label class="chave opcao"><input type="radio" name="modoEnvio" value="direto"><span><b>Przesyłanie bezpośrednie (zalecane)</b><br><small>Plik jest przesyłany bezpośrednio do Telegrama podczas kopiowania. Nie jest zapisywany w lokalnym folderze pamięci podręcznej. Postęp kopiowania odpowiada rzeczywistej szybkości przesyłania, dlatego może to potrwać dłużej.</small></span></label>
       <label class="chave opcao"><input type="radio" name="modoEnvio" value="cache"><span><b>Z pamięcią podręczną na dysku</b><br><small>Kopiowanie kończy się szybko, a przesyłanie odbywa się w tle. Można także edytować pliki bezpośrednio na dysku (np. Word, Excel). Zajmuje miejsce w folderze pamięci podręcznej.</small></span></label>
       <label id="lblCache" class="oculto">Maksymalny rozmiar pamięci podręcznej wysyłania (GB)<input id="optCache" type="number" min="1" max="500"></label>
       <h2>Pamięć podręczna odczytu (ikony i miniatury)</h2>
-      <p class="dica">Przechowuje początkowe fragmenty plików wykorzystywane przez Windows do miniatur i informacji, dzięki czemu foldery otwierają się szybciej. Wybierz dostępne miejsce.</p>
+      <p class="dica">Przechowuje początkowe fragmenty plików wykorzystywane przez menedżer plików do miniatur i informacji, dzięki czemu foldery otwierają się szybciej. Wybierz dostępne miejsce.</p>
       <label>Maksymalny rozmiar<select id="optPrevias">
         <option value="0">Wyłączona (nic nie zapisuje)</option><option value="256">256 MB</option><option value="512">512 MB</option><option value="1024">1 GB</option>
         <option value="2048">2 GB</option><option value="5120">5 GB</option><option value="10240">10 GB</option>
       </select></label>
       <p class="dica" id="infoPrevias"></p>
       <h2>Folder pamięci podręcznej</h2>
-      <p class="dica">Aby nie zajmować dysku C:, umieść pamięć podręczną na innym dysku (np. D:).</p>
+      <p class="dica">Możesz umieścić pamięć podręczną na innym dysku lokalnym.</p>
       <p class="dica caminho" id="infoPastaCache"></p>
       <div class="acoes"><button class="sec" id="btPastaCache">Wybierz inny folder...</button><button class="sec" id="btPastaPadrao">Użyj folderu domyślnego</button></div>
       <h2>Ikony i miniatury</h2>
-      <label class="chave"><input type="checkbox" id="optMiniaturas"> Wczytuj ikony i miniatury całego dysku w tle</label>
-      <p class="dica">Stopniowo przygotowuje ikony programów oraz miniatury zdjęć, filmów, PDF-ów, książek i dokumentów. Windows je zapamiętuje, więc foldery otwierają się z gotowymi ikonami, także po restarcie. Otwarty folder ma pierwszeństwo.</p>
-      <p class="dica" id="infoMiniaturas"></p>
+      <p class="dica">Miniatury obsługuje Thunar zgodnie z ustawieniami systemu MX Linux. TeleDisco nadal buforuje fragmenty potrzebne do podglądu.</p>
       <div class="acoes"><button class="prim" id="btSalvarOpc">Zapisz</button><button class="sec" id="btLimparPrevias">Wyczyść pamięć podręczną odczytu</button></div>
     </div>
     <div class="cartao">
