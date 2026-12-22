@@ -78,7 +78,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($test in @('test-ui-pl.js','test-envio-cifra.js','test-sync.js','test-pastas.js','test-login-cache.js')) {
+          foreach ($test in @('test-ui-pl.js','test-envio-cifra.js','test-sync.js','test-pastas.js','test-login-cache.js','test-index-audit.js')) {
             node "test/$test"
             if ($LASTEXITCODE -ne 0) { throw "Nieudany test: $test" }
           }
@@ -101,14 +101,14 @@ jobs:
             if (!(Test-Path "dist/win-unpacked/resources/vendor/$name")) { throw "Brak dołączonej zależności: $name" }
           }
           New-Item -ItemType Directory -Force artifacts | Out-Null
-          Copy-Item $installer "artifacts/TeleDisco-DW1-PL-Windows-x64-Setup.exe"
-          Copy-Item $portable "artifacts/TeleDisco-DW1-PL-Windows-x64-Portable.exe"
+          Copy-Item $installer "artifacts/TeleDisco-DW1-PL-FIX4-Windows-x64-Setup.exe"
+          Copy-Item $portable "artifacts/TeleDisco-DW1-PL-FIX4-Windows-x64-Portable.exe"
           Copy-Item LICENCA.txt artifacts/
           Get-ChildItem artifacts -File -Filter '*.exe' | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name } | Set-Content artifacts/SHA256SUMS.txt -Encoding ascii
       - name: Udostępnienie kompilacji testowej
         uses: actions/upload-artifact@v4
         with:
-          name: TeleDisco-DW1-PL-Windows-x64
+          name: TeleDisco-DW1-PL-FIX4-Windows-x64
           path: artifacts/
           if-no-files-found: error
           retention-days: 30
