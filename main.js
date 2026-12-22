@@ -4,20 +4,20 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { Engine } = require('./src/engine');
-const { spawn } = require('child_process');
-const { winfspInstalled } = require('./src/mount');
+const { fuseAvailable, pathWithin } = require('./src/mount-linux');
+const autostart = require('./src/autostart-linux');
 
 
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
 // Versão portátil: guarda tudo ao lado do .exe
-const portableDir = process.env.PORTABLE_EXECUTABLE_DIR;
-const dataDir = portableDir ? path.join(portableDir, 'TeleDisco-dados') : path.join(app.getPath('userData'), 'dados');
-fs.mkdirSync(dataDir, { recursive: true });
+const portableDir = process.env.APPIMAGE;
+const dataDir = path.join(app.getPath('userData'), 'dados');
+fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+fs.chmodSync(dataDir, 0o700);
 const configFile = path.join(dataDir, 'config.json');
-const rclonePath = app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'rclone.exe') : path.join(__dirname, 'vendor', 'rclone.exe');
-const iconPath = path.join(__dirname, 'assets', 'icon.ico');
-const winfspMsi = app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'winfsp.msi') : path.join(__dirname, 'vendor', 'winfsp.msi');
+const rclonePath = app.isPackaged ? path.join(process.resourcesPath, 'vendor', 'rclone') : path.join(__dirname, 'vendor', 'rclone');
+const iconPath = path.join(__dirname, 'assets', 'icon.png');
 
 // ---------- Config com segredos cifrados (safeStorage / DPAPI do Windows) ----------
 // Login salvo à prova de falhas:
@@ -41,11 +41,11 @@ function chaveLocal() {
   const p = path.join(dataDir, 'chave-local.bin');
   try { const k = fs.readFileSync(p); if (k.length === 32) return k; } catch {}
   const k = crypto.randomBytes(32);
-  fs.writeFileSync(p, k);
+  fs.writeFileSync(p, k, { mode: 0o600 });
   return k;
 }
 function cifrarSegredo(v) {
-  if (safeStorage.isEncryptionAvailable()) return safeStorage.encryptString(v).toString('base64');
+  if (safeStorage.isEncryptionAvailable() && safeStorage.getSelectedStorageBackend() !== 'basic_text') return safeStorage.encryptString(v).toString('base64');
   const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', chaveLocal(), iv);
   const d = Buffer.concat([c.update(v, 'utf8'), c.final()]);
   return 'l1:' + Buffer.concat([iv, c.getAuthTag(), d]).toString('base64');
@@ -90,9 +90,9 @@ function saveConfig(cfg) {
   }
   const txt = JSON.stringify(out, null, 2);
   const tmp = configFile + '.tmp';
-  fs.writeFileSync(tmp, txt);
+  fs.writeFileSync(tmp, txt, { mode: 0o600 });
   fs.renameSync(tmp, configFile);
-  try { fs.writeFileSync(configFile + '.bak', txt); } catch {}
+  try { fs.writeFileSync(configFile + '.bak', txt, { mode: 0o600 }); } catch {}
 }
 
 let win = null;
@@ -127,7 +127,6 @@ function createWindow() {
     e.preventDefault();
     win.hide();
     if (!config.trayHintShown && tray) {
-      tray.displayBalloon({ title: 'TeleDisco DW', content: 'Program działa w zasobniku systemowym. Dysk pozostaje zamontowany.', iconType: 'info' });
       config.trayHintShown = true; saveConfig(config);
     }
   });
@@ -136,45 +135,19 @@ function createWindow() {
 function updateTray(state) {
   if (!tray) return;
   const m = state && state.mounted;
-  tray.setToolTip(m ? `TeleDisco DW — dysk ${m.letter}: zamontowany` : 'TeleDisco DW');
+  tray.setToolTip(m ? `TeleDisco DW — dysk zamontowany` : 'TeleDisco DW');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Otwórz TeleDisco DW', click: () => { win.show(); win.focus(); } },
-    m ? { label: `Otwórz dysk ${m.letter}:`, click: () => shell.openPath(`${m.letter}:\\`) } : { label: 'Zamontuj dysk', enabled: state && state.status === 'conectado', click: () => doMount() },
-    m ? { label: 'Odmontuj', click: () => engine.unmount() } : { type: 'separator' },
+    m ? { label: 'Otwórz dysk', click: () => shell.openPath(m.path) } : { label: 'Zamontuj dysk', enabled: state && state.status === 'conectado', click: () => doMount().catch(e => dialog.showErrorBox('Montowanie dysku', e.message)) },
+    m ? { label: 'Odmontuj', click: () => engine.unmount().catch(e => dialog.showErrorBox('Odmontowanie dysku', e.message)) } : { type: 'separator' },
     { type: 'separator' },
     { label: 'Zakończ', click: () => quitApp() },
   ]));
 }
 
-// ---------- WinFsp (vem junto no app): sem ele a unidade fica limitada a arquivos de 50 MB ----------
-let instalandoWinfsp = null;
-function instalarWinfsp() {
-  if (winfspInstalled()) return Promise.resolve(true);
-  if (!fs.existsSync(winfspMsi)) return Promise.resolve(false);
-  if (instalandoWinfsp) return instalandoWinfsp;
-  engine.log('Instalowanie WinFsp (składnik montowania dysku). Potwierdź zgodę Windows...');
-  instalandoWinfsp = new Promise((resolve) => {
-    const p = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'msiexec.exe'), ['/i', winfspMsi, '/passive', '/norestart'], { windowsHide: false });
-    p.on('error', () => resolve(-1));
-    p.on('exit', (code) => resolve(code));
-  }).then((code) => {
-    const ok = winfspInstalled();
-    engine.log(ok ? 'WinFsp zainstalowany: obsługa dużych plików.' : `WinFsp nie został zainstalowany (kod ${code}). Dysk będzie działał w trybie ograniczonym.`);
-    instalandoWinfsp = null;
-    engine._emit();
-    return ok;
-  });
-  return instalandoWinfsp;
-}
-
-async function doMount(letter) {
-  if (engine.mounter.letter) return engine.state();
-  // primeira montagem sem WinFsp: instala sozinho (uma vez; depois só pelo botão)
-  if (!winfspInstalled() && !config.winfspPerguntado) {
-    config.winfspPerguntado = true; saveConfig(config);
-    await instalarWinfsp();
-  }
-  try { return await engine.mount(letter); }
+async function doMount() {
+  if (engine.mounter.mountPath) return engine.state();
+  try { return await engine.mount(); }
   catch (e) { engine.log('Błąd montowania:', e.message); throw e; }
 }
 
@@ -185,12 +158,11 @@ async function quitApp() {
     if (r.response === 0) return;
   }
   quitting = true;
-  try { await engine.shutdown(); } catch {}
+  try { await engine.shutdown(); } catch (e) { quitting = false; dialog.showErrorBox('Nie udało się zakończyć programu', e.message); return; }
   app.quit();
 }
 
 app.whenReady().then(async () => {
-  app.setAppUserModelId('tech.xerife.teledisco');
   config = loadConfig();
   engine = new Engine({
     dataDir, rclonePath, config,
@@ -247,13 +219,17 @@ ipcMain.handle('limparPrevias', wrap(() => engine.limparPrevias()));
 ipcMain.handle('montar', wrap((letter) => doMount(letter)));
 ipcMain.handle('desmontar', wrap(() => engine.unmount()));
 ipcMain.handle('instalarWinfsp', wrap(async () => {
-  const ok = await instalarWinfsp();
-  if (!ok) throw new Error('WinFsp nie został zainstalowany. Spróbuj ponownie i kliknij „Tak”, gdy Windows poprosi o zgodę.');
-  // estava no modo limitado: remonta no modo completo
-  if (engine.mounter.letter && engine.mounter.mode !== 'rclone') { const L = engine.mounter.letter; await engine.unmount(); await doMount(L); }
+  engine._emit();
+  if (!fuseAvailable()) throw new Error('FUSE jest niedostępny. Zainstaluj pakiet fuse3 przez menedżer pakietów MX i sprawdź /dev/fuse.');
   return true;
 }));
-ipcMain.handle('abrirUnidade', wrap(() => { if (engine.mounter.letter) shell.openPath(`${engine.mounter.letter}:\\`); }));
+ipcMain.handle('abrirUnidade', wrap(async () => {
+  if (engine.mounter.mountPath) {
+    const err = await shell.openPath(engine.mounter.mountPath);
+    if (err) throw new Error(err);
+  }
+  return true;
+}));
 ipcMain.handle('letras', wrap(() => engine.refreshLetters()));
 ipcMain.handle('backup', wrap(() => engine.backupNow()));
 ipcMain.handle('conversas', wrap(() => engine.listarConversas()));
@@ -265,9 +241,8 @@ ipcMain.handle('sair', wrap(async () => { await engine.logout(); }));
 ipcMain.handle('abrirDados', wrap(() => shell.openPath(dataDir)));
 ipcMain.handle('opcoes', wrap(() => ({
   autoMount: config.autoMount !== false,
-  autoStart: app.getLoginItemSettings().openAtLogin,
+  autoStart: autostart.enabled(),
   cacheSizeGB: config.cacheSizeGB || 10,
-  miniaturas: config.miniaturas !== false,
   modoEnvio: config.modoEnvio === 'cache' ? 'cache' : 'direto',
   cachePreviasMB: engine._limitePrevias(),
   pastaCache: engine._pastaCache(),
@@ -277,16 +252,14 @@ ipcMain.handle('opcoes', wrap(() => ({
 ipcMain.handle('salvarOpcoes', wrap(async (o) => {
   if ('autoMount' in o) config.autoMount = !!o.autoMount;
   if ('cacheSizeGB' in o) engine.setCacheSize(o.cacheSizeGB);
-  if ('miniaturas' in o) engine.setMiniaturas(o.miniaturas);
-  if ('autoStart' in o) app.setLoginItemSettings({ openAtLogin: !!o.autoStart, path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: ['--oculto'] });
+  if ('autoStart' in o && !!o.autoStart !== autostart.enabled()) autostart.setEnabled(!!o.autoStart, process.env.APPIMAGE || process.execPath);
   saveConfig(config);
   const remontar = engine.setOpcoesCache({ modoEnvio: o.modoEnvio, cachePreviasMB: o.cachePreviasMB, pastaCache: o.pastaCache });
   if (remontar) {
     const ocupado = engine.server && [...engine.server.active.values()].some((a) => a.type === 'enviando');
     if (ocupado) return { remontar: 'depois' };
-    const L = engine.mounter.letter;
     await engine.unmount();
-    await doMount(L);
+    await doMount();
     return { remontar: 'feito' };
   }
   return true;
@@ -295,7 +268,8 @@ ipcMain.handle('escolherPastaCache', wrap(async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Folder pamięci podręcznej TeleDisco', properties: ['openDirectory', 'createDirectory'], defaultPath: engine._pastaCache() });
   if (r.canceled || !r.filePaths[0]) return null;
   const p = r.filePaths[0];
-  if (engine.mounter.letter && p.toUpperCase().startsWith(engine.mounter.letter + ':')) throw new Error('Pamięć podręczna nie może znajdować się wewnątrz dysku TeleDisco.');
+  const real = await fs.promises.realpath(p);
+  if (pathWithin(engine.mounter.point, real)) throw new Error('Pamięć podręczna nie może znajdować się wewnątrz dysku TeleDisco.');
   return path.join(p, 'TeleDisco-cache');
 }));
 ipcMain.handle('cifraLigar', wrap((senha) => engine.ligarCifra(senha)));
