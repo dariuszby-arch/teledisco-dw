@@ -88,6 +88,14 @@ const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
     const got = await fsp.readFile(path.join(root, 'Pasta A', 'renomeado.bin'));
     assert.strictEqual(sha(got), sha(data), 'leitura pela unidade difere');
     console.log('OK: odczyt przez FUSE', root);
+    const restored=index.trash('/Pasta A/renomeado.bin');
+    await mounter.refreshDirectories();
+    assert(!(await fsp.readdir(path.join(root,'Pasta A'))).includes('renomeado.bin'));
+    index.restoreTrash(restored);
+    await mounter.refreshDirectories();
+    assert((await fsp.readdir(path.join(root,'Pasta A'))).includes('renomeado.bin'));
+    assert.strictEqual(sha(await fsp.readFile(path.join(root,'Pasta A','renomeado.bin'))),sha(data));
+    console.log('OK: przywrócenie pliku i odczyt przez FUSE bez ponownego montowania');
 
     await fsp.mkdir(path.join(root, 'Nova Pasta', 'Sub'), { recursive: true });
     const big = crypto.randomBytes(12 * 1024 * 1024);

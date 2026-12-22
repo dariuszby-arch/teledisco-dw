@@ -1,6 +1,7 @@
 'use strict';
 // Linux: user-only FUSE mount. Never perform synchronous I/O on the mounted drive.
 const fs = require('fs');
+const { RcloneControl } = require('./rclone-control');
 const fsp = fs.promises;
 const path = require('path');
 const os = require('os');
@@ -71,12 +72,14 @@ class Mounter {
     await fsp.writeFile(conf, '', { mode: 0o600 });
     const args = rcloneArgs({ point: this.point, port, cacheDir, conf, cacheSizeGB, comCache });
     // Authorization stays out of argv and logs. No allow-other, no root mount.
-    const env = { ...process.env, RCLONE_WEBDAV_BEARER_TOKEN: token };
-    const proc = spawn(this.rclonePath, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const rc = new RcloneControl();
+    const env = { ...rc.env(), RCLONE_WEBDAV_BEARER_TOKEN: token };
+    const proc = spawn(this.rclonePath, [...args,...rc.args()], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    this.rc=rc;
     this.proc = proc;
     let exited = false, lastErr = '';
     this.log('Montowanie przez rclone / FUSE:', this.point);
-    const onData = d => { for (const raw of d.toString().split(/\r?\n/).filter(Boolean)) { const line = raw.split(token).join('[ukryto]'); lastErr = line; this.log('[rclone]', line); } };
+    const onData = d => { rc.observe(d); for (const raw of d.toString().split(/\r?\n/).filter(Boolean)) { const line = raw.split(token).join('[ukryto]'); lastErr = line; this.log('[rclone]', line); } };
     proc.stdout.on('data', onData);
     proc.stderr.on('data', onData);
     const finish = code => {
@@ -109,6 +112,10 @@ class Mounter {
       throw e;
     }
   }
+  async refreshDirectories() {
+    if(this.mode==='rclone' && this.proc && this.rc) await this.rc.forget();
+  }
+
   unmount() {
     if (this._unmounting) return this._unmounting;
     this._unmounting = this._stop().finally(() => { this._unmounting = null; });

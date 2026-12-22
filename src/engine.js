@@ -151,6 +151,7 @@ class Engine {
     return this._serial(async () => {
       if (!this.tg || !this.user || this._parando) throw new Error('Brak połączenia.');
       const tg=this.tg, account=this.user.id;
+      tg.pausePreviews?.(60000);
       const check=()=>{if(this.tg!==tg || this.user?.id!==account || this._parando)throw new Error('Zmieniono połączenie z Telegramem.');};
       const remote=await tg.findLatestIndex(this.config.lastBackupMsgId);
       check();
@@ -178,8 +179,15 @@ class Engine {
       }
       if(entries.some(e=>this.index.meta.dw6?.trash?.[e.id]!==e))throw new Error('Element kosza już się zmienił.');
       const paths=this.index.restoreTrashMany(entries.map(e=>e.id));
+      tg.pausePreviews?.(60000);
       for(const p of paths)this.recordOperation('Odzyskano z kosza',p);
-      this.log('Przywrócono z kosza elementów:',paths.length,'W razie potrzeby odśwież katalog dysku.');
+      try {
+        await this.mounter?.refreshDirectories();
+        this.log('Przywrócono z kosza elementów:',paths.length,'Odświeżono widok dysku.');
+      } catch(e) {
+        // Restoration is already committed. A cache-refresh error must not pretend it failed.
+        this.log('Przywrócono z kosza elementów:',paths.length,'Nie udało się odświeżyć katalogów rclone:',e.message);
+      }
       return paths;
     });
   }

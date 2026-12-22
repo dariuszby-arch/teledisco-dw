@@ -39,6 +39,7 @@ class DriveServer {
     this.server = null;
     this.port = 0;
     this.carenciaApagar = 2 * 60 * 1000; // versão antiga de um arquivo substituído: apaga depois de 2 min
+    this.readIdleMs=30000; // per chunk; continuous long transfers are not time-limited
     this.active = new Map(); // id -> {type, name, done, total}
   }
 
@@ -189,35 +190,64 @@ class DriveServer {
       ETag: `"${(node.parts || []).map(tagParte).join('-')}-${size}"`,
     };
     if (status === 206) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
-    res.writeHead(status, headers);
-    if (req.method === 'HEAD' || size === 0) return res.end();
+    if (req.method === 'HEAD' || size === 0) { res.writeHead(status,headers); return res.end(); }
 
     const t = this._track('baixando', baseOf(node.path), end - start + 1);
     t.readTags=(node.parts || []).map(tagMsg);
-    let aborted = false;
-    res.on('close', () => { aborted = true; });
+    let aborted = false, rejectClose;
+    const closed=new Promise((_,reject)=>{rejectClose=reject;});
+    closed.catch(()=>{});
+    const onClose=()=>{aborted=true;rejectClose(Object.assign(new Error('Odczyt przerwany przez klienta.'),{code:'ECANCELED'}));};
+    res.once('close',onClose);
+    const next=async iterator=>{
+      let timeout;
+      try {
+        return await Promise.race([iterator.next(),closed,new Promise((_,reject)=>{
+          timeout=setTimeout(()=>reject(Object.assign(new Error('Brak danych z Telegrama przez '+this.readIdleMs/1000+' s.'),{code:'ETIMEDOUT'})),this.readIdleMs);
+        })]);
+      } finally {clearTimeout(timeout);}
+    };
+    let iterator;
     try {
       let partStart = 0;
-      for (const part of node.parts) {
+      for (const part of node.parts || []) {
         const partEnd = partStart + part.size - 1;
         if (partEnd >= start && partStart <= end) {
           const s = Math.max(start, partStart) - partStart;
           const e = Math.min(end, partEnd) - partStart;
-          for await (const buf of this.storage.readRange(part, s, e)) {
-            if (aborted) break;
+          iterator=this.storage.readRange(part,s,e)[Symbol.asyncIterator]();
+          while(!aborted) {
+            const item=await next(iterator);
+            if(item.done)break;
+            const buf=item.value;
+            if(!Buffer.isBuffer(buf) || t.done+buf.length>t.total)throw new Error('Niepoprawny rozmiar danych Telegrama.');
+            if(!buf.length)continue;
+            if(!res.headersSent)res.writeHead(status,headers);
             t.done += buf.length;
             if (Date.now() - (t.aviso || 0) > 1000) { t.aviso = Date.now(); this.onActivity(); }
-            if (!res.write(buf)) await new Promise((r) => { const ok = () => { res.off('drain', ok); res.off('close', ok); r(); }; res.on('drain', ok); res.on('close', ok); });
+            if (!res.write(buf)) await Promise.race([closed,new Promise(resolve=>res.once('drain',resolve))]);
           }
+          iterator=null;
         }
-        if (aborted) break;
+        if(aborted)break;
         partStart += part.size;
       }
-      res.end();
+      if(!aborted && t.done!==t.total)throw new Error('Brak pełnych danych: '+t.done+' z '+t.total+' bajtów.');
+      if(!aborted)res.end();
     } catch (e) {
-      this.log('Błąd odczytu', node.path, e.message);
-      res.destroy(e);
-    } finally { this._untrack(t); }
+      if(e.code!=='ECANCELED') {
+        this.log('Błąd odczytu', node.path, '['+start+'-'+end+']', e.message);
+        // No misleading successful HTTP response with incomplete Content-Length.
+        if(!res.headersSent && !res.destroyed) {
+          res.writeHead(e.code==='ENOENT'?404:e.code==='ETIMEDOUT'?504:502,{'Content-Type':'text/plain; charset=utf-8','Connection':'close'});
+          res.end(e.message);
+        } else if(!res.destroyed)res.destroy(e);
+      }
+    } finally {
+      if(iterator?.return)Promise.resolve(iterator.return()).catch(()=>{});
+      res.off('close',onClose);
+      this._untrack(t);
+    }
   }
 
   async _put(req, res, p) {
