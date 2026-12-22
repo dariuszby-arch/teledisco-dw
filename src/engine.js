@@ -735,11 +735,12 @@ class Engine {
     this.token = crypto.randomBytes(24).toString('hex');
     const pa = this.pastas;
     this.server = new DriveServer({
-      index: this.index, storage: this.tg, token: this.token, log: this.log, onActivity: () => this._emit(), onOperation: (...a) => this.recordOperation(...a),
+      index: this.index, storage: this.tg, tmpDir: () => path.join(this._pastaCache(), 'dw11-upload'), token: this.token, log: this.log, onActivity: () => this._emit(), onOperation: (...a) => this.recordOperation(...a),
       ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg && this.config.miniaturas !== false) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
     });
     await this.server.listen(0);
     this.log('Serwer lokalny gotowy na porcie', this.server.port);
+    this.log('Przesyłanie klasyczne: GramJS, 8 równoległych fragmentów (FIX11).');
   }
 
   async mount(letter) {

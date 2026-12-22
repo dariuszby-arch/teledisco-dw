@@ -8,7 +8,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node test/test-envio-cifra.js && node test/test-sync.js && node test/test-pastas.js && node test/test-login-cache.js && node test/test-index-audit.js && node test/test-dw6.js && node test/test-dw6-engine.js && node test/test-dw8-reads.js && node test/test-dw9-delete.js && node test/test-icones.js && node test/test-drive.js",
+    "test": "node test/test-classic-upload.js && node test/test-envio-cifra.js && node test/test-sync.js && node test/test-pastas.js && node test/test-login-cache.js && node test/test-index-audit.js && node test/test-dw6.js && node test/test-dw6-engine.js && node test/test-dw8-reads.js && node test/test-dw9-delete.js && node test/test-icones.js && node test/test-drive.js",
     "dist": "node build/limpar-dist.js && electron-builder --win nsis portable && node build/limpar-dist.js"
   },
   "build": {

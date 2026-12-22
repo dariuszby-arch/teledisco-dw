@@ -1,5 +1,5 @@
 'use strict';
-// Envio direto (sem arquivo temporário) e criptografia opcional, com o Telegram simulado no nível do protocolo.
+// Classic upload via GramJS CustomFile, encryption and unchanged direct index backup.
 const assert = require('assert');
 const os = require('os');
 const path = require('path');
@@ -7,6 +7,7 @@ const fs = require('fs');
 const http = require('http');
 const crypto = require('crypto');
 const { Api } = require('telegram');
+const { CustomFile } = require('telegram/client/uploads');
 const { TelegramStorage } = require('../src/telegram');
 const { IndexStore } = require('../src/index-store');
 const { DriveServer } = require('../src/webdav');
@@ -23,7 +24,7 @@ function telegramFalso(tg) {
   const totais = new Map();
   const msgs = new Map();
   let n = 1, simult = 0;
-  const reg = { maxSimult: 0, chamadas: [], msgs };
+  const reg = { maxSimult: 0, chamadas: [], msgs, classic: [] };
   const sender = {
     async send(req) {
       simult++; reg.maxSimult = Math.max(reg.maxSimult, simult);
@@ -40,7 +41,19 @@ function telegramFalso(tg) {
   };
   tg.client.getSender = async () => sender;
   tg.client.sendFile = async (peer, o) => {
-    const f = o.file, k = f.id.toString();
+    const f = o.file;
+    if (f instanceof CustomFile) {
+      assert.strictEqual(o.workers, 8);
+      assert.strictEqual(o.forceDocument, true);
+      const dados = fs.readFileSync(f.path);
+      assert.strictEqual(dados.length, f.size);
+      reg.classic.push({ path: f.path, workers: o.workers });
+      if (o.progressCallback) { o.progressCallback(0.5); o.progressCallback(1); }
+      const id = n++;
+      msgs.set(id, { id, dados, nome: f.name, legenda: o.caption, grande: dados.length > 10 * MB });
+      return { id };
+    }
+    const k = f.id.toString();
     const partes = arquivos.get(k);
     assert.strictEqual(partes.size, f.parts, 'número de partes confere');
     if (f instanceof Api.InputFileBig) assert.strictEqual(totais.get(k), f.parts, 'o último pedaço grande leva o total certo');
@@ -88,13 +101,13 @@ function get(port, p, range) {
   for (const o of [0, 5, 16, 1000, MB, MB + 3, 3 * MB + 70]) assert.ok(cifra.aplicarCTR(chave, c.iv, o, cif.subarray(o, o + 5000)).equals(claro.subarray(o, o + 5000)), 'CTR no byte ' + o);
   console.log('OK: cofre com senha (certa/errada/troca) e CTR em qualquer posição');
 
-  // ---------- envio direto pelo servidor da unidade ----------
+  // ---------- classic upload through WebDAV ----------
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tdenvio-'));
   const tg = new TelegramStorage({ apiId: 1, apiHash: 'a'.repeat(32), session: '' });
   const reg = telegramFalso(tg);
   const index = new IndexStore(path.join(tmp, 'indice.json'));
   let chaveAtiva = null;
-  const server = new DriveServer({ index, storage: tg, token: 't', ganchos: { chaveCifra: () => chaveAtiva, podeAbrirCifrado: () => !!tg.chave } });
+  const server = new DriveServer({ index, storage: tg, tmpDir: path.join(tmp, 'temp'), token: 't', ganchos: { chaveCifra: () => chaveAtiva, podeAbrirCifrado: () => !!tg.chave } });
   const port = await server.listen(0);
 
   const pequeno = crypto.randomBytes(700 * 1024 + 5);
@@ -110,11 +123,12 @@ function get(port, p, range) {
   n = index.get('/grande.bin');
   m = reg.msgs.get(n.parts[0].msgId);
   assert.ok(m.dados.equals(grande) && m.grande, 'arquivo grande chegou igual');
-  assert.ok(reg.chamadas.every((x) => x.total === Math.ceil(grande.length / (512 * 1024))), 'com tamanho conhecido o total vai certo desde o 1º pedaço');
-  assert.ok(reg.maxSimult > 1 && reg.maxSimult <= 6, 'pedaços em paralelo: ' + reg.maxSimult);
+  assert.strictEqual(reg.classic.length, 2);
+  assert.ok(reg.classic.every(x => x.workers === 8 && !fs.existsSync(x.path)));
+  assert.strictEqual(reg.chamadas.length, 0, 'WebDAV must use GramJS, not SaveFilePart directly');
   const r1 = await get(port, '/grande.bin', 'bytes=5000000-5100000');
   assert.ok(r1.status === 206 && r1.body.equals(grande.subarray(5000000, 5100001)));
-  console.log(`OK: arquivo grande em fluxo (${reg.chamadas.length} pedaços, até ${reg.maxSimult} ao mesmo tempo) e leitura de trecho`);
+  console.log('OK: klasyczne przesyłanie dużego pliku (8 workers), odczyt zakresu i usunięcie pliku tymczasowego');
 
   reg.chamadas.length = 0;
   const semTam = crypto.randomBytes(12 * MB + 999);
@@ -122,8 +136,8 @@ function get(port, p, range) {
   n = index.get('/sem-tamanho.bin');
   m = reg.msgs.get(n.parts[0].msgId);
   assert.ok(m.dados.equals(semTam) && m.grande && n.size === semTam.length);
-  const ult = reg.chamadas[reg.chamadas.length - 1];
-  assert.ok(reg.chamadas.slice(0, -1).every((x) => x.total === -1) && ult.total === reg.chamadas.length, 'sem tamanho: -1 até o último pedaço, que leva o total');
+  assert.strictEqual(reg.chamadas.length, 0);
+  assert.strictEqual(reg.classic.length, 3);
   const semTamPeq = crypto.randomBytes(3 * MB);
   assert.strictEqual(await put(port, '/sem-tamanho-peq.bin', semTamPeq, true), 201);
   assert.ok(reg.msgs.get(index.get('/sem-tamanho-peq.bin').parts[0].msgId).dados.equals(semTamPeq));
@@ -160,7 +174,13 @@ function get(port, p, range) {
   console.log('OK: o cofre da chave vai junto no índice para os outros computadores');
 
   await server.close();
-  assert.ok(!fs.existsSync(path.join(tmp, 'temp')), 'nada de pasta temporária');
+  assert.deepStrictEqual(fs.readdirSync(path.join(tmp, 'temp')), [], 'no staged payload remains');
+  // The direct mechanism is still used for index snapshots; exercise it separately.
+  const backup = tg.novoEnvio({ nome: 'teledisco-indice.json', tamanho: pequeno.length });
+  await backup.escrever(pequeno);
+  const saved = await backup.concluir('backup');
+  assert.ok(reg.msgs.get(saved.msgId).dados.equals(pequeno));
+  assert.ok(reg.chamadas.length > 0, 'direct index upload retained');
 
   // ---------- limpeza do cache antigo do rclone (versões anteriores enchiam o C:) ----------
   const { limparCacheAntigo } = require('../src/mount');
