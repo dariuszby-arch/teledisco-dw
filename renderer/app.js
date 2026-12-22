@@ -68,30 +68,19 @@ function render(s) {
   // painel da unidade
   const m = s.mounted;
   $('disco').classList.toggle('montado', !!m);
-  $('discoTitulo').textContent = m ? `TeleDisco DW (${m.letter}:)` : 'TeleDisco DW';
-  $('discoSub').textContent = m ? 'Zamontowany — otwórz w Eksploratorze plików jak zwykły dysk' : (logado ? 'Gotowy do zamontowania' : 'Rozłączony');
+  $('discoTitulo').textContent = m ? 'TeleDisco DW — zamontowany' : 'TeleDisco DW';
+  $('discoSub').textContent = m ? 'Zamontowany — otwórz w Thunarze jak zwykły dysk' : (logado ? 'Gotowy do zamontowania' : 'Rozłączony');
   $('discoUso').textContent = `${fmt(s.stats.bytes)} zajęte · przestrzeń bez ustalonego limitu`;
   $('btMontar').classList.toggle('oculto', !!m);
   $('btAbrir').classList.toggle('oculto', !m);
   $('btDesmontar').classList.toggle('oculto', !m);
-  $('letra').disabled = !!m;
-  const sel = $('letra');
-  const letras = [...new Set([...(m ? [m.letter] : []), ...s.freeLetters])].sort();
-  const atual = m ? m.letter : (sel.value || s.letter);
-  if (sel.dataset.l !== letras.join()) {
-    sel.innerHTML = letras.map((L) => `<option value="${L}">${L}:</option>`).join('');
-    sel.dataset.l = letras.join();
-  }
-  sel.value = letras.includes(atual) ? atual : (letras.includes(s.letter) ? s.letter : letras[letras.length - 1] || '');
+  $('letra').value = s.mountPath || '';
   $('nArq').textContent = s.stats.files.toLocaleString('pl-PL');
   $('nPastas').textContent = s.stats.dirs.toLocaleString('pl-PL');
   $('nUso').textContent = fmt(s.stats.bytes);
   $('nModo').textContent = m ? (m.mode === 'rclone' ? 'Pełny' : 'Natywny') : '—';
-  $('avisoWinfsp').classList.toggle('oculto', s.winfsp);
+  $('avisoWinfsp').classList.toggle('oculto', s.fuse);
   if (s.channel) $('nomeCanal').textContent = s.channel.title;
-  const mi = s.miniaturas;
-  $('infoMiniaturas').textContent = !mi || !mi.ligado ? 'Wyłączone.' : !s.mounted ? 'Uruchomi się po zamontowaniu dysku.'
-    : mi.total ? `${mi.feitos.toLocaleString('pl-PL')} z ${mi.total.toLocaleString('pl-PL')} gotowych${mi.rodando ? ' — przygotowywanie...' : mi.feitos >= mi.total ? ' ✓' : ''}` : (mi.ativo ? 'Rozpoczynanie...' : '');
   $('infoPrevias').textContent = s.previas ? `W użyciu: ${fmt(s.previas.bytes)} z ${fmt(s.previas.limite)} (${s.previas.arquivos.toLocaleString('pl-PL')} podglądów)` : (s.cachePreviasMB === 0 ? 'Wyłączone: nic nie jest zapisywane na dysku.' : '');
   $('infoPastaCache').textContent = s.pastaCache || '';
   renderCifra(s.cifra);
@@ -173,11 +162,11 @@ for (const [inp, bt] of [['tel', 'btCodigo'], ['cod', 'btEntrar'], ['senha', 'bt
 
 $('btMontar').onclick = async () => {
   toast('Montowanie dysku...');
-  if (await chamar($('btMontar'), 'montar', $('letra').value)) toast('Dysk zamontowany! Otwórz Eksplorator plików.');
+  if (await chamar($('btMontar'), 'montar')) toast('Dysk zamontowany! Otwórz Thunar.');
 };
-$('btAbrir').onclick = () => api.abrirUnidade();
+$('btAbrir').onclick = () => chamar($('btAbrir'), 'abrirUnidade');
 $('btOutraConta').onclick = () => { qrPedido = false; api.pararReconexao(); };
-$('btWinfsp').onclick = async () => { toast('Instalowanie WinFsp... potwierdź zgodę systemu Windows.'); if (await chamar($('btWinfsp'), 'instalarWinfsp')) toast('WinFsp zainstalowany! Dysk obsługuje duże pliki.'); };
+$('btWinfsp').onclick = async () => { if (await chamar($('btWinfsp'), 'instalarWinfsp')) toast('FUSE jest gotowy.'); };
 $('btDesmontar').onclick = () => chamar($('btDesmontar'), 'desmontar');
 $('letra').addEventListener('focus', () => api.letras());
 
@@ -191,7 +180,6 @@ async function carregarOpcoes() {
   $('optAutoMount').checked = o.autoMount;
   $('optAutoStart').checked = o.autoStart;
   $('optCache').value = o.cacheSizeGB;
-  $('optMiniaturas').checked = o.miniaturas;
   document.querySelectorAll('input[name=modoEnvio]').forEach((r) => { r.checked = r.value === o.modoEnvio; });
   const sel = $('optPrevias');
   if (![...sel.options].some((x) => Number(x.value) === o.cachePreviasMB)) sel.add(new Option(`${o.cachePreviasMB} MB`, String(o.cachePreviasMB)));
@@ -206,7 +194,7 @@ $('btPastaCache').onclick = async () => {
 };
 $('btPastaPadrao').onclick = () => { pastaCacheEscolhida = ''; $('infoPastaCache').textContent = 'Folder domyślny (kliknij Zapisz)'; };
 $('btSalvarOpc').onclick = async () => {
-  const o = { autoMount: $('optAutoMount').checked, autoStart: $('optAutoStart').checked, cacheSizeGB: Number($('optCache').value), miniaturas: $('optMiniaturas').checked, modoEnvio: modoEscolhido(), cachePreviasMB: Number($('optPrevias').value) };
+  const o = { autoMount: $('optAutoMount').checked, autoStart: $('optAutoStart').checked, cacheSizeGB: Number($('optCache').value), modoEnvio: modoEscolhido(), cachePreviasMB: Number($('optPrevias').value) };
   if (pastaCacheEscolhida !== undefined) o.pastaCache = pastaCacheEscolhida;
   const r = await chamar($('btSalvarOpc'), 'salvarOpcoes', o);
   if (!r) return;
