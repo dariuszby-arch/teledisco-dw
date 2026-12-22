@@ -103,6 +103,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await tg2.previas.limpar();
   assert.strictEqual(tg2.previas.info().arquivos, 0);
   console.log('OK: cache de carregamento (prévias) em disco');
+  {
+   const tg=new TelegramStorage({apiId:1,apiHash:'a'.repeat(32),session:''});
+   let requests=0;
+   tg._getChunk=async()=>{requests++;await new Promise(r=>setTimeout(r,20));return Buffer.alloc(64,1);};
+   const part={msgId:1,size:64};
+   const chunks=await Promise.all([tg._trecho(part,0,{}),tg._trecho(part,0,{})]);
+   assert.equal(requests,1);assert.deepEqual(chunks[0],chunks[1]);
+   tg.pausePreviews();
+   assert(tg._previewPauseUntil>Date.now());
+   tg._getChunk=async()=>Buffer.alloc(5);
+   await assert.rejects(tg._trecho(part,0,{}),/Niepełny fragment/);
+  }
 
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log('TUDO OK');

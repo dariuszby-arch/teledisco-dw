@@ -157,6 +157,7 @@ class Engine {
     return this._serial(async () => {
       if (!this.tg || !this.user || this._parando) throw new Error('Brak połączenia.');
       const tg=this.tg, account=this.user.id;
+      tg.pausePreviews?.(60000);
       const check=()=>{if(this.tg!==tg || this.user?.id!==account || this._parando)throw new Error('Zmieniono połączenie z Telegramem.');};
       const remote=await tg.findLatestIndex(this.config.lastBackupMsgId);
       check();
@@ -184,8 +185,21 @@ class Engine {
       }
       if(entries.some(e=>this.index.meta.dw6?.trash?.[e.id]!==e))throw new Error('Element kosza już się zmienił.');
       const paths=this.index.restoreTrashMany(entries.map(e=>e.id));
+      tg.pausePreviews?.(60000);
+      if(this.miniaturas?.ativo) {
+        this.miniaturas.parar();
+        this.miniaturas.suspendUntil=Date.now()+60000;
+        // Restart only after a quiet period. The current disk remains mounted.
+        if(this.config.miniaturas!==false && this.mounter?.mode==='rclone')this.miniaturas.iniciar(60000);
+      }
       for(const p of paths)this.recordOperation('Odzyskano z kosza',p);
-      this.log('Przywrócono z kosza elementów:',paths.length,'W razie potrzeby odśwież katalog dysku.');
+      try {
+        await this.mounter?.refreshDirectories();
+        this.log('Przywrócono z kosza elementów:',paths.length,'Odświeżono widok dysku.');
+      } catch(e) {
+        // Restoration is already committed. A cache-refresh error must not pretend it failed.
+        this.log('Przywrócono z kosza elementów:',paths.length,'Nie udało się odświeżyć katalogów rclone:',e.message);
+      }
       return paths;
     });
   }
@@ -731,7 +745,7 @@ class Engine {
     const pa = this.pastas;
     this.server = new DriveServer({
       index: this.index, storage: this.tg, token: this.token, log: this.log, onActivity: () => this._emit(), onOperation: (...a) => this.recordOperation(...a),
-      ganchos: { kosz: true, chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
+      ganchos: { kosz: true, chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg && this.config.miniaturas !== false) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
     });
     await this.server.listen(0);
     this.log('Serwer lokalny gotowy na porcie', this.server.port);
@@ -794,7 +808,7 @@ class Engine {
   setMiniaturas(ligado) {
     this.config.miniaturas = !!ligado;
     this.saveConfig(this.config);
-    if (!ligado) this.miniaturas.parar();
+    if (!ligado) { this.miniaturas.parar(); this.tg?.pausePreviews?.(60000); }
     else if (this.mounter.mode === 'rclone') this.miniaturas.iniciar(2000);
     this._emit();
   }

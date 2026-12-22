@@ -111,7 +111,7 @@ class Miniaturas {
 
   /** Pasta aberta agora: os arquivos dela passam na frente. */
   priorizar(arquivos) {
-    if (!this.ativo) return;
+    if (!this.ativo || Date.now()<(this.suspendUntil||0)) return;
     const novos = arquivos.filter((n) => n.type === 'file' && EXT.test(n.path) && !this.feitos.has(chave(n))).map((n) => n.path);
     if (!novos.length) return;
     const ja = new Set(novos);
@@ -136,7 +136,7 @@ class Miniaturas {
   }
 
   async _ciclo() {
-    if (!this.ativo || this.proc) return;
+    if (!this.ativo || this.proc || Date.now()<(this.suspendUntil||0)) return;
     const L = this.letra();
     if (!L) return;
     const lote = this._candidatos();

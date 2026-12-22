@@ -55,6 +55,10 @@ class TelegramStorage {
     });
     this.client.setLogLevel('error');
     this.peer = null; // InputPeerChannel
+    this._messagePending = new Map();
+    this._chunkPending = new Map();
+    this._foregroundReads = 0;
+    this._previewPauseUntil = 0;
     this._msgCache = new Map(); // msgId -> {msg, at}
     this._login = null;
     this.previas = cacheDir ? new Previas(cacheDir) : null;
@@ -394,6 +398,8 @@ class TelegramStorage {
         found.set(msg.id, false);
       } else if (msg instanceof Api.Message && matchesPeer(msg.peerId) && (msg.media?.document || msg.media?.photo)) {
         found.set(msg.id, true);
+        const ck=(ref ? ref.type+(ref.id||'') : 'tdc')+':'+msg.id;
+        this._msgCache?.set(ck,{msg,at:Date.now()});
       } else {
         throw new Error('Nie można potwierdzić istnienia pliku. Indeks pozostawiono bez zmian.');
       }
@@ -459,12 +465,18 @@ class TelegramStorage {
     const ck = (ref ? `${ref.type}${ref.id || ''}` : 'tdc') + ':' + msgId;
     const c = this._msgCache.get(ck);
     if (!fresh && c && Date.now() - c.at < 30 * 60 * 1000) return c.msg;
-    const [msg] = await this.client.getMessages(this._peerDe(ref), { ids: [msgId] });
-    if (!msg || !msg.media || !(msg.media.document || msg.media.photo)) {
-      throw Object.assign(new Error(`Nie znaleziono wiadomości ${msgId} (czy została usunięta w Telegramie?)`), { code: 'ENOENT' });
-    }
-    this._msgCache.set(ck, { msg, at: Date.now() });
-    return msg;
+    const key=ck+(fresh?'@fresh':'');
+    if(this._messagePending.has(key)) return this._messagePending.get(key);
+    const work=(async()=>{
+      const [msg] = await this.client.getMessages(this._peerDe(ref), { ids: [msgId] });
+      if (!msg || !msg.media || !(msg.media.document || msg.media.photo)) {
+        throw Object.assign(new Error(`Nie znaleziono wiadomości ${msgId} (czy została usunięta w Telegramie?)`), { code: 'ENOENT' });
+      }
+      this._msgCache.set(ck, { msg, at: Date.now() });
+      return msg;
+    })().finally(()=>this._messagePending.delete(key));
+    this._messagePending.set(key,work);
+    return work;
   }
 
   _localizacao(msg, part) {
@@ -536,12 +548,27 @@ class TelegramStorage {
   }
 
   async _trecho(part, offset, state) {
-    const anotar = (b) => { try { this._anotarRegiao(part, this._abrir(part, 0, b)); } catch {} };
-    if (this.previas) { const b = await this.previas.ler(this._chavePrev(part), offset); if (b) { if (offset === 0) anotar(b); return b; } }
-    const buf = await this._getChunk(part, offset, state);
-    if (offset === 0 && this.previas) anotar(buf);
-    if (this._cacheavel(part, offset)) this.previas.gravar(this._chavePrev(part), offset, buf).catch(() => {});
-    return buf;
+    const key=this._chavePrev(part)+'@'+offset;
+    if(this._chunkPending.has(key))return this._chunkPending.get(key);
+    const expected=typeof part==='object' && Number.isSafeInteger(part.size) && part.size>0 ? Math.min(CHUNK,part.size-offset) : null;
+    const valid=b=>Buffer.isBuffer(b) && (expected===null ? b.length>0 : b.length===expected);
+    const work=(async()=>{
+      const anotar = b => { try { this._anotarRegiao(part, this._abrir(part, 0, b)); } catch {} };
+      if (this.previas) { const b = await this.previas.ler(this._chavePrev(part), offset); if (valid(b)) { if (offset === 0) anotar(b); return b; } }
+      const buf = await this._getChunk(part, offset, state);
+      if(!valid(buf))throw new Error('Niepełny fragment pliku z Telegrama (offset '+offset+').');
+      if (offset === 0 && this.previas) anotar(buf);
+      if (this._cacheavel(part, offset)) this.previas.gravar(this._chavePrev(part), offset, buf).catch(() => {});
+      return buf;
+    })().finally(()=>this._chunkPending.delete(key));
+    this._chunkPending.set(key,work);
+    return work;
+  }
+
+  pausePreviews(ms=60000) {
+    this._previewPauseUntil=Math.max(this._previewPauseUntil,Date.now()+ms);
+    for(const x of this._filaPrev)this._naFila.delete(x.k);
+    this._filaPrev=[];
   }
 
   /**
@@ -549,7 +576,7 @@ class TelegramStorage {
    * dos arquivos que o Windows lê para miniaturas/propriedades (fotos, vídeos, músicas, PDF, Office, .exe).
    */
   preaquecer(arquivos) {
-    if (!this.previas) return;
+    if (!this.previas || this._foregroundReads || Date.now()<this._previewPauseUntil) return;
     const RE = /\.(jpe?g|png|gif|webp|bmp|heic|tiff?|mp4|mkv|mov|avi|wmv|webm|m4v|3gp|mp3|m4a|flac|wav|ogg|opus|pdf|docx?|xlsx?|pptx?|exe|dll|epub|psd|zip|apk)$/i;
     const FIM = /\.(mp4|mov|m4v|3gp|mkv|webm|avi|pdf|docx|xlsx|pptx|epub|zip|apk)$/i; // índice/sumário no fim do arquivo
     const novos = [];
@@ -566,8 +593,11 @@ class TelegramStorage {
       }
     }
     if (!novos.length) return;
-    this._filaPrev = novos.concat(this._filaPrev).slice(0, 600); // pasta aberta agora tem prioridade
-    this._aquecerMensagens(novos.map((x) => x.part)).catch(() => {}).finally(() => this._rodarFila());
+    const all=novos.concat(this._filaPrev);
+    for(const x of all.slice(600))this._naFila.delete(x.k);
+    this._filaPrev=all.slice(0,600);
+    // Avoid a burst of independent getMessages calls on each PROPFIND.
+    this._rodarFila();
   }
 
   async _aquecerMensagens(partes) {
@@ -593,12 +623,12 @@ class TelegramStorage {
   }
 
   _rodarFila() {
-    while (this._trabalhando < 3 && this._filaPrev.length) {
+    while (!this._foregroundReads && Date.now()>=this._previewPauseUntil && this._trabalhando < 1 && this._filaPrev.length) {
       const x = this._filaPrev.shift();
       this._trabalhando++;
       (async () => {
         const buf = await this._trecho(x.part, x.o, {});
-        if (x.o === 0) { // .exe: já busca também o pedaço onde ficam os ícones
+        if (x.o === 0 && Date.now()>=this._previewPauseUntil && !this._foregroundReads) { // .exe: já busca também o pedaço onde ficam os ícones
           let claro = null; try { claro = this._abrir(x.part, 0, buf); } catch {}
           const extra = this._anotarRegiao(x.part, claro).map((o) => ({ part: x.part, o, k: this._chavePrev(x.part) + '@' + o }))
             .filter((y) => !this._naFila.has(y.k));
@@ -622,7 +652,9 @@ class TelegramStorage {
     // O Windows lê só o começo de dezenas de arquivos para montar ícones/miniaturas: 1 pedaço por vez
     // até ficar claro que é uma leitura contínua (cópia/vídeo), aí baixa 4 em paralelo.
     let paralelo = 1, lidos = 0;
-    const launch = () => { while (pending.length < paralelo && next < offsets.length) { const o = offsets[next++]; pending.push({ o, p: this._trecho(part, o, state) }); } };
+    const launch = () => { while (pending.length < paralelo && next < offsets.length) { const o = offsets[next++]; const p=this._trecho(part,o,state);p.catch(()=>{});pending.push({o,p}); } };
+    this._foregroundReads++;
+    try {
     launch();
     while (pending.length) {
       const { o, p } = pending.shift();
@@ -634,6 +666,7 @@ class TelegramStorage {
       if (s < e) yield buf.subarray(s, e);
       if (buf.length < CHUNK) break; // fim do arquivo
     }
+    } finally { this._foregroundReads--; this._rodarFila(); }
   }
 
   // ---------- Sincronização: conversas e mídia ----------
