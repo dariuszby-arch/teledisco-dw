@@ -58,8 +58,8 @@ button:disabled { opacity: .5; cursor: wait; }
 .barra { height: 8px; background: var(--fundo); border-radius: 6px; overflow: hidden; }
 .barra i { display: block; height: 100%; background: linear-gradient(90deg, var(--ciano), var(--verde)); }
 .disco-acoes { display: flex; flex-direction: column; gap: 8px; min-width: 180px; }
-.letra { flex-direction: row; align-items: center; justify-content: space-between; }
-.letra select { width: 80px; }
+.letra { flex-direction: column; align-items: stretch; gap: 4px; }
+.letra input { width: 220px; max-width: 100%; font-size: 12px; }
 
 .grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
 .numero { background: var(--painel); border: 1px solid var(--borda); border-radius: 14px; padding: 14px 16px; }
