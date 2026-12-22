@@ -89,11 +89,22 @@ const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
     assert.strictEqual(sha(got), sha(data), 'leitura pela unidade difere');
     console.log('OK: odczyt przez FUSE', root);
     const restored=index.trash('/Pasta A/renomeado.bin');
+    const expectVisible=async visible=>{
+      // rclone forget invalidates its directory cache, not the kernel's FUSE entry cache.
+      // Allow the default short kernel timeout; never wait for the full 10 s rclone cache.
+      const deadline=Date.now()+5000;
+      do {
+        const present=(await fsp.readdir(path.join(root,'Pasta A'))).includes('renomeado.bin');
+        if(present===visible)return;
+        await sleep(500);
+      }while(Date.now()<deadline);
+      assert.fail('FUSE nie odświeżył katalogu w 5 s; oczekiwano widoczności: '+visible);
+    };
     await mounter.refreshDirectories();
-    assert(!(await fsp.readdir(path.join(root,'Pasta A'))).includes('renomeado.bin'));
+    await expectVisible(false);
     index.restoreTrash(restored);
     await mounter.refreshDirectories();
-    assert((await fsp.readdir(path.join(root,'Pasta A'))).includes('renomeado.bin'));
+    await expectVisible(true);
     assert.strictEqual(sha(await fsp.readFile(path.join(root,'Pasta A','renomeado.bin'))),sha(data));
     console.log('OK: przywrócenie pliku i odczyt przez FUSE bez ponownego montowania');
 
