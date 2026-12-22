@@ -355,6 +355,53 @@ class TelegramStorage {
     return ids.map((_, i) => (r[i] && r[i].id) || null);
   }
 
+  // Audyt: tylko jawny MessageEmpty dla żądanego ID jest dowodem braku.
+  // Nie używamy getMessages(), które zamienia niektóre niejednoznaczne odpowiedzi na undefined.
+  async verifyIndexAccess(ref, accountId) {
+    if (ref && ref.type === 'self') {
+      if (!accountId || String((await this.client.getMe()).id) !== String(accountId)) throw new Error('Nie można potwierdzić konta Telegram.');
+      return;
+    }
+    const peer = this._peerDe(ref);
+    if (!(peer instanceof Api.InputPeerChannel)) throw new Error('Nie można potwierdzić kanału TeleDisco.');
+    const channel = new Api.InputChannel({ channelId: peer.channelId, accessHash: peer.accessHash });
+    const res = await this.client.invoke(new Api.channels.GetChannels({ id: [channel] }));
+    const found = res.chats?.find(c => String(c.id) === String(peer.channelId));
+    if (!(found instanceof Api.Channel) || !found.creator || found.left) throw new Error('Brak potwierdzenia dostępu właściciela do kanału. Indeks pozostawiono bez zmian.');
+  }
+
+  async verifyIndexMessages(ref, ids, accountId) {
+    const peer = this._peerDe(ref);
+    const input = ids.map(id => new Api.InputMessageID({ id }));
+    let response, matchesPeer;
+    if (peer instanceof Api.InputPeerChannel) {
+      response = await this.client.invoke(new Api.channels.GetMessages({
+        channel: new Api.InputChannel({ channelId: peer.channelId, accessHash: peer.accessHash }), id: input,
+      }));
+      matchesPeer = p => p instanceof Api.PeerChannel && String(p.channelId) === String(peer.channelId);
+    } else if (peer instanceof Api.InputPeerSelf && accountId) {
+      response = await this.client.invoke(new Api.messages.GetMessages({ id: input }));
+      matchesPeer = p => p instanceof Api.PeerUser && String(p.userId) === String(accountId);
+    } else {
+      throw new Error('Nie można bezpiecznie sprawdzić tej rozmowy.');
+    }
+    const wanted = new Set(ids), found = new Map();
+    if (!Array.isArray(response.messages)) throw new Error('Brak pełnej odpowiedzi Telegrama. Indeks pozostawiono bez zmian.');
+    for (const msg of response.messages) {
+      if (!msg || !wanted.has(msg.id) || found.has(msg.id)) throw new Error('Niejednoznaczna odpowiedź Telegrama.');
+      if (msg instanceof Api.MessageEmpty) {
+        if (msg.peerId && !matchesPeer(msg.peerId)) throw new Error('Niezgodność kanału w odpowiedzi Telegrama.');
+        found.set(msg.id, false);
+      } else if (msg instanceof Api.Message && matchesPeer(msg.peerId) && (msg.media?.document || msg.media?.photo)) {
+        found.set(msg.id, true);
+      } else {
+        throw new Error('Nie można potwierdzić istnienia pliku. Indeks pozostawiono bez zmian.');
+      }
+    }
+    if (found.size !== wanted.size) throw new Error('Niepełna odpowiedź Telegrama. Indeks pozostawiono bez zmian.');
+    return found;
+  }
+
   /** Para cada id, true se a mensagem ainda existe com arquivo. */
   async mensagensExistem(ref, ids) {
     const msgs = await this.client.getMessages(this._peerDe(ref), { ids });
