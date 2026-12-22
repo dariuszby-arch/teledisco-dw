@@ -17,8 +17,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const e = new Engine({ dataDir: path.join(tmp, 'd1'), rclonePath: 'x', config: { ...salvo }, saveConfig: (c) => { gravado = { ...c }; } });
   assert.strictEqual(e.state().status, 'reconectando', 'abre já reconectando (não mostra QR)');
   assert.strictEqual(e.state().modoEnvio, 'cache');
-  assert.strictEqual(e.setOpcoesCache({ modoEnvio: 'direto' }), true);
-  assert.strictEqual(e.setOpcoesCache({ modoEnvio: 'cache' }), true);
+  assert.strictEqual(e.setOpcoesCache({ modoEnvio: 'direto' }), false); // no mount to remount
+  assert.strictEqual(e.state().modoEnvio, 'direto');
+  assert.strictEqual(e.setOpcoesCache({ modoEnvio: 'cache' }), false);
+  assert.strictEqual(e.state().modoEnvio, 'cache');
   let falhas = 2, entrou = false;
   e._newClient = function () { this.tg = { connect: async () => { if (falhas-- > 0) throw new Error('sem internet'); }, sessaoValida: async () => true, disconnect: () => {} }; };
   e._afterLogin = async function () { entrou = true; this.status = 'conectado'; };

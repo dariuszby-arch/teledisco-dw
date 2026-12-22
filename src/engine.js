@@ -796,7 +796,7 @@ class Engine {
     let remontar = false;
     if (modoEnvio !== undefined) {
       const m = modoEnvio === 'direto' ? 'direto' : 'cache';
-      if ((this.modoEnvio()) !== m) remontar = true;
+      if (this.modoEnvio() !== m) remontar = true;
       this.config.modoEnvio = m;
     }
     if (pastaCache !== undefined) {
@@ -806,7 +806,7 @@ class Engine {
         this.config.pastaCache = nova || undefined;
         this.mounter.cacheDir = path.join(this._pastaCache(), 'cache');
         if (this.tg && this.tg.previas) { this.tg.previas.limpar().catch(() => {}); }
-        remontar = remontar || this.modoEnvio() === 'cache';
+        remontar = true; // both full and writes use a local cache
         this._trocarPrevias = true;
       }
     }
