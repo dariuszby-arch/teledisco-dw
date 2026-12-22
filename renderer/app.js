@@ -5,6 +5,22 @@ let estado = null;
 let telaAtual = 'unidade';
 let aba = 'qr';
 let qrPedido = false;
+const guardedIds=['btVerificarIndice','btSincronizar','btBuscar','btBackup','btSalvarConv','btSalvarAgenda','btDesmontar','btSalvarOpc','btPastaCache','btPastaPadrao','btLimparPrevias','btCifraLigar','btCifraDesbloq','btCifraTrocar','optCifrar','btSair','btWinfsp','btMontar','trashRestore','btMarcarMeus','btDesmarcar'];
+const uiPending=new Set();
+function applyOperationGuard(){
+  const busy=!!estado?.operationGuard?.busy;
+  for(const id of guardedIds){
+    const el=$(id);if(!el)continue;
+    if(!el.dataset.idleTitle)el.dataset.idleTitle=el.title||' ';
+    const intrinsic=(id==='trashRestore'&&(trashBusy||!trashSelected.size||!!estado?.mounted))||
+      ((id==='btVerificarIndice'||id==='btSincronizar')&&(estado?.sync?.rodando||estado?.indexAudit?.running));
+    el.disabled=!!(busy||intrinsic||uiPending.has(el));el.title=busy?'Poczekaj na zakończenie transferów i zapisu indeksu.':el.dataset.idleTitle.trim();
+  }
+  for(const el of document.querySelectorAll('#telaOpcoes input,#telaOpcoes select,#listaConv input,#optSyncAuto,#syncModo,#syncIntervalo,#syncHorario'))el.disabled=busy;
+  for(const el of document.querySelectorAll('[data-guarded-folder]'))el.disabled=busy||uiPending.has(el);
+  const el=$('operationGuardStatus');if(el){el.hidden=!busy;el.textContent=busy?'Operacje zmieniające strukturę są zablokowane do zakończenia transferów lub zapisu indeksu.':'';}
+}
+
 
 const fmt = (b) => {
   if (!b) return '0 B';
@@ -20,14 +36,14 @@ function toast(msg, erro) {
 }
 
 async function chamar(botao, fn, ...args) {
-  if (botao) botao.disabled = true;
+  if (botao) {botao.disabled = true;uiPending.add(botao);}
   const erroEl = botao && botao.closest('.cartao') ? botao.closest('.cartao').querySelector('.erro-inline') : null;
   if (erroEl) erroEl.classList.add('oculto');
   try {
     const r = await api[fn](...args);
     if (!r.ok) { toast(r.error, true); if (erroEl) { erroEl.textContent = r.error; erroEl.classList.remove('oculto'); } return null; }
     return r.data === undefined ? true : r.data;
-  } finally { if (botao) botao.disabled = false; }
+  } finally { if (botao) {uiPending.delete(botao);botao.disabled=false;} applyOperationGuard(); }
 }
 
 function mostrar(id) {
@@ -128,6 +144,7 @@ function render(s) {
   const fim = log.scrollTop + log.clientHeight >= log.scrollHeight - 10;
   log.textContent = s.log.join('\n');
   if (fim) log.scrollTop = log.scrollHeight;
+  applyOperationGuard();
 }
 
 let trashRendered = '';
@@ -154,7 +171,7 @@ function trashFiltered(){
 }
 function trashControls(filtered,page){
   const n=trashSelected.size;
-  $('trashRestore').disabled=trashBusy||!n||!!estado?.mounted;
+  $('trashRestore').disabled=trashBusy||!n||!!estado?.mounted||!!estado?.operationGuard?.busy;
   $('trashSelectResults').disabled=trashBusy||!filtered.length;$('trashClearSelection').disabled=trashBusy||!n;
   const pg=$('trashSelectPage');pg.disabled=trashBusy||!page.length;pg.checked=!!page.length&&page.every(e=>trashSelected.has(e.id));pg.indeterminate=page.some(e=>trashSelected.has(e.id))&&!pg.checked;
   $('trashStats').textContent=trashItems.length.toLocaleString('pl-PL')+' zachowanych elementów • '+fmt(trashItems.reduce((sum,e)=>sum+e.bytes,0))+' • zaznaczono: '+n;
@@ -228,7 +245,7 @@ $('btRecoveryBack').onclick=()=>{
   telaAtual='opcoes';render(estado);
 };
 async function restoreLegacy(){
-  if(trashBusy||!trashSelected.size)return;
+  if(trashBusy||!trashSelected.size||estado?.operationGuard?.busy)return;
   if(estado?.mounted){toast('Najpierw odmontuj dysk po zakończeniu transferów.',true);return;}
   const ids=[...trashSelected];
   trashBusy=true;drawTrash();$('trashStatus').textContent='Przywracanie danych…';
@@ -363,6 +380,7 @@ $('btCifraDesbloq').onclick = async () => {
   if (await chamar($('btCifraDesbloq'), 'cifraDesbloquear', $('cifraSenhaDesbloq').value)) { limpaSenhas(); toast('Hasło przyjęte: zaszyfrowane pliki można już otwierać.'); }
 };
 $('optCifrar').onchange = async () => {
+  if(estado?.operationGuard?.busy){renderCifra(estado.cifra);return;}
   const r = await chamar(null, $('optCifrar').checked ? 'cifraLigar' : 'cifraDesligar', '');
   if (r) toast($('optCifrar').checked ? 'Kolejne pliki będą szyfrowane.' : 'Szyfrowanie kolejnych transferów wyłączone.');
 };
@@ -419,7 +437,7 @@ function desenharPastas(lista) {
     row.querySelector('.tag').textContent = p.apagado ? 'kanał usunięty w Telegramie' : p.off ? 'poza dyskiem' : `${p.arquivos} plików · zsynchronizowano`;
     if (p.off && !p.apagado) {
       const b = document.createElement('button');
-      b.className = 'sec'; b.textContent = 'Przywróć';
+      b.className = 'sec'; b.textContent = 'Przywróć'; b.dataset.guardedFolder='1'; b.disabled=!!estado?.operationGuard?.busy;
       b.onclick = async () => { if (await chamar(b, 'reativarPasta', p.chave)) toast('Folder przywrócony na dysku. Pliki będą pojawiać się stopniowo.'); };
       row.appendChild(b);
     }
@@ -438,6 +456,7 @@ function desenharConversas() {
     el.className = 'conv';
     el.innerHTML = '<input type="checkbox"><span class="t"></span><span class="tag"></span>';
     el.querySelector('input').checked = c.on;
+    el.querySelector('input').disabled = !!estado?.operationGuard?.busy;
     el.querySelector('input').onchange = (e) => { c.on = e.target.checked; };
     el.querySelector('.t').textContent = c.kind === 'salvas' ? 'Zapisane wiadomości' : c.title;
     el.querySelector('.tag').textContent = [rotulo[c.kind], c.kind !== 'salvas' && c.criador ? 'Twój' : '', c.jaSincronizada ? 'zsynchronizowano' : ''].filter(Boolean).join(' · ');
@@ -484,3 +503,4 @@ $('btBuscar').onclick = async () => {
 
 api.aoMudarEstado(render);
 chamar(null, 'estado').then((s) => s && render(s));
+

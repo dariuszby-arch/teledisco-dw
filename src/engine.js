@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { IndexStore } = require('./index-store');
+const { OperationGuard } = require('./operation-guard');
 const dw = require('./dw6');
 const { auditIndex } = require('./index-audit');
 const { TelegramStorage } = require('./telegram');
@@ -66,6 +67,7 @@ class Engine {
     this.status = this.config.session && this._api() ? 'reconectando' : 'desconectado';
     this._backupTimer = null;
     this._backingUp = false;
+    this.operationGuard = new OperationGuard(this);
     this.safeTransfers = true; // FIX12 test: preserve source messages and local paths.
     this.index.onChange = () => { this._scheduleBackup(); this._emit(); };
     this.pastas = new Pastas(this);
@@ -101,6 +103,7 @@ class Engine {
       rclone: this.mounter.hasRclone(),
       stats: s,
       indexAudit: this._indexAuditState || null,
+      operationGuard: this.operationGuard?.status(),
       activity: this._atividadeVisivel().map(a => { const speed = a.done / Math.max(1,(Date.now()-a.started)/1000); return {...a, speed, eta: a.total>0 && speed>0 ? Math.max(0,Math.ceil((a.total-a.done)/speed)) : null}; }),
       trash: dw.summary(this.index.meta),
       history: this.user ? this.history.filter(h => h.account === String(this.user.id)).slice(-100).reverse() : [],
@@ -693,14 +696,15 @@ class Engine {
   _iniciarTimers() {
     this._pararTimers();
     this._parando = false;
-    this._tBusca = setInterval(() => { if (!this._sync && !this._audit) this.buscarMudancas().catch((e) => this.log('Nie udało się pobrać zmian:', e.message)); }, 60 * 1000);
+    this._tGuard=setInterval(()=>this.operationGuard.refresh().catch(()=>{}),1000);
+    this.operationGuard.refresh().catch(()=>{});
+    this._tBusca = setInterval(() => { if (!this.operationGuard.status().busy) this.operationGuard.run('Automatyczne pobranie zmian',()=>this.buscarMudancas()).catch(()=>{}); }, 60 * 1000);
     // sincronização automática: a cada X minutos ou todo dia num horário (Sincronizar > agenda)
     this._inicioTimers = Date.now();
     const auto = () => {
       const prox = this._proximaSync();
-      if (prox === null || Date.now() < prox || this._sync || this._audit || !this._syncInfo().marcadas) return;
-      this._ultimaAuto = Date.now();
-      this.sincronizar().catch(() => {});
+      if (prox === null || Date.now() < prox || this.operationGuard.status().busy || !this._syncInfo().marcadas) return;
+      this.operationGuard.run('Automatyczna synchronizacja',()=>{this._ultimaAuto=Date.now(); return this.sincronizar();}).catch(()=>{});
     };
     this._tSync = setInterval(auto, 30 * 1000);
     this._tSync1 = setTimeout(auto, 21 * 1000);
@@ -742,7 +746,7 @@ class Engine {
 
   _pararTimers() {
     this._parando = true;
-    clearInterval(this._tBusca); clearInterval(this._tSync); clearTimeout(this._tSync1); clearInterval(this._tPastas); clearTimeout(this._tPastas1);
+    clearInterval(this._tGuard); clearInterval(this._tBusca); clearInterval(this._tSync); clearTimeout(this._tSync1); clearInterval(this._tPastas); clearTimeout(this._tPastas1);
   }
 
   async _startServer() {
@@ -750,7 +754,7 @@ class Engine {
     this.token = crypto.randomBytes(24).toString('hex');
     const pa = this.pastas;
     this.server = new DriveServer({
-      index: this.index, storage: this.tg, preserveMessages: this.safeTransfers, tmpDir: () => path.join(this._pastaCache(), 'dw11-upload'), token: this.token, log: this.log, onActivity: () => this._emit(), onOperation: (...a) => this.recordOperation(...a),
+      index: this.index, storage: this.tg, preserveMessages: this.safeTransfers, mutationBlocked: () => !!this.operationGuard.lock, tmpDir: () => path.join(this._pastaCache(), 'dw11-upload'), token: this.token, log: this.log, onActivity: () => this._emit(), onOperation: (...a) => this.recordOperation(...a),
       ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); } },
     });
     await this.server.listen(0);
@@ -855,6 +859,7 @@ class Engine {
     clearTimeout(this._backupTimer);
     this._backupTimer = setTimeout(() => {
       this._backupTimer = null;
+      if(this.operationGuard?.lock){this._scheduleBackup();return;}
       this.backupNow().catch(e => this.log('Błąd zapisywania kopii indeksu:', e.message));
     }, 30000);
     this._backupTimer.unref?.();
@@ -864,11 +869,15 @@ class Engine {
     if (!this.tg || !this.tg.peer) return Promise.resolve();
     if (this._backingUp) return this._backupPromise || Promise.resolve();
     this._backingUp = true;
+    this._emit();
     clearTimeout(this._backupTimer); this._backupTimer = null;
     this._backupPromise = this._serial(async () => {
       const remoto = await this.tg.findLatestIndex(this.config.lastBackupMsgId);
       if (this.config.lastBackupMsgId && !remoto) throw new Error('Nie można potwierdzić ostatniego indeksu.');
-      if (remoto && !remoto.igual) this._aplicarRemoto(remoto);
+      if (remoto && !remoto.igual) {
+        if(this.operationGuard && (this.operationGuard.active() || await this.operationGuard.check()))throw new Error('Odłożono scalenie indeksu do zakończenia transferów.');
+        this._aplicarRemoto(remoto);
+      }
       this._localIndexBackup();
       const json = dw.clone(this.index.toJSON());
       this._backupDirty = false;
@@ -882,6 +891,7 @@ class Engine {
     }).catch(e => { this._backupDirty = true; throw e; }).finally(() => {
       this._backingUp = false;
       this._backupPromise = null;
+      this._emit();
       if (this._backupDirty && !this._parando) this._scheduleBackup();
     });
     return this._backupPromise;
@@ -912,5 +922,6 @@ class Engine {
 }
 
 module.exports = { Engine, normalizaTelefone };
+
 
 
