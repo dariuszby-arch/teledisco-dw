@@ -6,6 +6,7 @@
 //  2) mescla o índice entre computadores (merge de 3 vias: base, local, remoto).
 const path = require('path');
 const { keyOf } = require('./index-store');
+const dw = require('./dw6');
 
 const PASTA_RAIZ = '/Telegram';
 
@@ -56,8 +57,7 @@ function caminhoLivre(index, p) {
  * @param tg TelegramStorage   @param index IndexStore   @param conversas lista de meta.sync.chats marcadas
  */
 async function importarConversas(tg, index, conversas, { log, progresso, cancelado } = {}) {
-  const conhecidas = new Set();
-  for (const n of index.nodes.values()) if (n.type === 'file') for (const pt of n.parts || []) { const k = chaveDaParte(pt); if (k) conhecidas.add(k); }
+  let conhecidas = index.usedTags(), revision = index.rev;
   let total = 0;
   for (const c of conversas) {
     if (cancelado && cancelado()) break;
@@ -69,14 +69,15 @@ async function importarConversas(tg, index, conversas, { log, progresso, cancela
       if (cancelado && cancelado()) break;
       vistos++;
       maior = Math.max(maior, msg.id);
-      if (!info || conhecidas.has(ck + ':' + msg.id)) continue;
+      if (revision !== index.rev) { conhecidas = index.usedTags(); revision = index.rev; }
+      if (!info || conhecidas.has(ck + ':' + msg.id) || dw.blocked(index.meta, ck + ':' + msg.id)) continue;
       const dir = `${pasta}/${categoria(info.name, info.mime)}`;
       index.mkdirp(dir, true);
       const p = caminhoLivre(index, `${dir}/${nomeSeguro(info.name, 'arquivo_' + msg.id)}`);
       const parte = { msgId: msg.id, size: info.size, chat: c.ref };
       if (info.thumb) parte.thumb = info.thumb;
       index.putFile(p, { size: info.size, parts: [parte], mtime: (msg.date || 0) * 1000 || Date.now() });
-      conhecidas.add(ck + ':' + msg.id);
+      conhecidas.add(ck + ':' + msg.id); revision = index.rev;
       novos++; total++;
       if (progresso && novos % 10 === 0) progresso({ conversa: c.title, novos, vistos });
     }
@@ -118,6 +119,7 @@ function mesclarMeta(base, local, remoto) {
   const ids = new Set([...Object.values(local?.pastas || {}), ...Object.values(remoto?.pastas || {})].filter((e) => e && e.ref).map((e) => String(e.ref.id)));
   out.pastas = {};
   for (const id of ids) { const e = porCanal.get(id); out.pastas[keyOf(e.path)] = e; }
+  const extra = dw.merge(base?.dw6, local?.dw6, remoto?.dw6); if (extra) out.dw6 = extra;
   return out;
 }
 
@@ -136,9 +138,9 @@ function mesclarIndices(base, local, remoto) {
     if (pega) out.set(k, pega);
   }
   const meta = mesclarMeta(base?.meta, local?.meta, remoto?.meta);
-  const nodes = [...out.values()];
+  const nodes = [...out.values()].filter(n => !dw.pathRemoved(meta, n));
   let igual = nodes.length === R.size && nodes.every((n) => assinatura(R.get(keyOf(n.path))) === assinatura(n));
-  if (igual) igual = JSON.stringify(meta.sync?.chats || {}) === JSON.stringify(remoto?.meta?.sync?.chats || {}) && JSON.stringify(meta.pastas || {}) === JSON.stringify(remoto?.meta?.pastas || {}) && JSON.stringify(meta.cifra || null) === JSON.stringify(remoto?.meta?.cifra || null);
+  if (igual) igual = JSON.stringify(meta.sync?.chats || {}) === JSON.stringify(remoto?.meta?.sync?.chats || {}) && JSON.stringify(meta.pastas || {}) === JSON.stringify(remoto?.meta?.pastas || {}) && JSON.stringify(meta.cifra || null) === JSON.stringify(remoto?.meta?.cifra || null) && JSON.stringify(meta.dw6 || null) === JSON.stringify(remoto?.meta?.dw6 || null);
   return {
     json: { app: 'xerife-teledisco', version: 1, rev: Math.max(local?.rev || 0, remoto?.rev || 0) + (igual ? 0 : 1), nodes, meta },
     igualAoRemoto: igual,

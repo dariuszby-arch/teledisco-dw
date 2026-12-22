@@ -122,3 +122,8 @@ details summary { cursor: pointer; color: var(--ciano); font-size: 13px; margin-
 #avisoWinfsp span { flex: 1 1 320px; }
 #listaPastas .conv { cursor: default; }
 #listaPastas button { padding: 6px 12px; font-size: 12px; }
+
+.transfer-details { grid-column:1/-1; }
+.dw-list { display:flex; flex-direction:column; gap:10px; }
+.dw-trash-row { padding:10px; border:1px solid var(--borda); border-radius:8px; overflow-wrap:anywhere; display:flex; flex-direction:column; gap:6px; }
+#operationHistory,#duplicateResults { max-height:320px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
