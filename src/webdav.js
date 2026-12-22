@@ -30,10 +30,12 @@ class DriveServer {
    * @param {string|function} [o.tmpDir] pasta local de preparação dos envios
    * @param {string} [o.token]  token Bearer exigido (rclone envia)
    */
-  constructor({ index, storage, tmpDir, token, log, onActivity, onOperation, ganchos, preserveMessages = false }) {
+  constructor({ index, storage, tmpDir, token, log, onActivity, onOperation, ganchos, preserveMessages = false, mutationBlocked = () => false }) {
     this.index = index;
     this.preserveMessages = preserveMessages;
     this.uploadPaths = new Set();
+    this.mutations=0;
+    this.mutationBlocked=mutationBlocked;
     this.ganchos = ganchos || {}; // canalPara, aoCriarPasta, aoMover, antesDeApagar (pastas = canais)
     this.storage = storage;
     this.tmpDir = tmpDir || path.join(os.tmpdir(), 'teledisco-dw11');
@@ -90,6 +92,10 @@ class DriveServer {
       const auth = req.headers.authorization || '';
       if (auth !== `Bearer ${this.token}`) { res.writeHead(401, { 'WWW-Authenticate': 'Bearer' }); return res.end(); }
     }
+    const mutating=['PUT','DELETE','MKCOL','MOVE','COPY','PROPPATCH','LOCK','UNLOCK'].includes(req.method);
+    if(mutating && this.mutationBlocked()){req.resume();res.writeHead(503,{'Retry-After':'3'});return res.end('Trwa chroniona operacja indeksu. Ponów zapis.');}
+    if(mutating){this.mutations++;this.onActivity();}
+    try {
     const p = this._pathOf(req);
     res.setHeader('DAV', '1,2');
     res.setHeader('MS-Author-Via', 'DAV');
@@ -98,7 +104,7 @@ class DriveServer {
         res.writeHead(200, { Allow: 'OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, MOVE, COPY, LOCK, UNLOCK' });
         return res.end();
       case 'PROPFIND': return this._propfind(req, res, p);
-      case 'PROPPATCH': return this._proppatch(req, res, p);
+      case 'PROPPATCH': return await this._proppatch(req, res, p);
       case 'GET': case 'HEAD': return this._get(req, res, p);
       case 'PUT': {
         const key = keyOf(p);
@@ -107,13 +113,14 @@ class DriveServer {
         try { return await this._put(req, res, p); }
         finally { this.uploadPaths.delete(key); }
       }
-      case 'DELETE': if (this.preserveMessages && this._uploadConflict(p)) {req.resume();res.writeHead(409);return res.end('Trwa zapis plików w tym folderze');} return this._delete(req, res, p);
-      case 'MKCOL': return this._mkcol(req, res, p);
-      case 'MOVE': case 'COPY': return this._moveCopy(req, res, p);
-      case 'LOCK': return this._lock(req, res, p);
+      case 'DELETE': if (this.preserveMessages && this._uploadConflict(p)) {req.resume();res.writeHead(409);return res.end('Trwa zapis plików w tym folderze');} return await this._delete(req, res, p);
+      case 'MKCOL': return await this._mkcol(req, res, p);
+      case 'MOVE': case 'COPY': return await this._moveCopy(req, res, p);
+      case 'LOCK': return await this._lock(req, res, p);
       case 'UNLOCK': res.writeHead(204); return res.end();
       default: res.writeHead(405); return res.end();
     }
+    } finally {if(mutating){this.mutations--;this.onActivity();}}
   }
 
   _uploadConflict(p) {
@@ -425,4 +432,5 @@ class DriveServer {
 }
 
 module.exports = { DriveServer, PART_SIZE };
+
 

@@ -139,10 +139,10 @@ function updateTray(state) {
   tray.setToolTip(m ? `TeleDisco DW — dysk ${m.letter}: zamontowany` : 'TeleDisco DW');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Otwórz TeleDisco DW', click: () => { win.show(); win.focus(); } },
-    m ? { label: `Otwórz dysk ${m.letter}:`, click: () => shell.openPath(`${m.letter}:\\`) } : { label: 'Zamontuj dysk', enabled: state && state.status === 'conectado', click: () => doMount() },
-    m ? { label: 'Odmontuj', click: () => engine.unmount() } : { type: 'separator' },
+    m ? { label: `Otwórz dysk ${m.letter}:`, click: () => shell.openPath(`${m.letter}:\\`) } : { label: 'Zamontuj dysk', enabled: state && state.status === 'conectado' && !state.operationGuard?.busy, click: () => engine.operationGuard.run('Montowanie',()=>doMount()).catch(e=>dialog.showErrorBox('Montowanie dysku',e.message)) },
+    m ? { label: 'Odmontuj', enabled: !state?.operationGuard?.busy, click: () => engine.operationGuard.run('Odmontowanie',()=>engine.unmount()).catch(e=>dialog.showErrorBox('Odmontowanie dysku',e.message)) } : { type: 'separator' },
     { type: 'separator' },
-    { label: 'Zakończ', click: () => quitApp() },
+    { label: 'Zakończ', enabled: !state?.operationGuard?.busy, click: () => quitApp() },
   ]));
 }
 
@@ -179,14 +179,11 @@ async function doMount(letter) {
 }
 
 async function quitApp() {
-  const busy = engine && engine.server && [...engine.server.active.values()].some((a) => a.type === 'enviando' || a.type === 'recebendo');
-  if (busy) {
-    const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Poczekaj', 'Zakończ mimo to'], defaultId: 0, cancelId: 0, title: 'Trwa przesyłanie', message: 'Trwa przesyłanie plików do Telegrama. Zakończenie programu przerwie kopiowanie. Można je ponowić później.' });
-    if (r.response === 0) return;
-  }
-  quitting = true;
-  try { await engine.shutdown(); } catch {}
-  app.quit();
+  if(quitting)return;
+  try {
+    await engine.operationGuard.run('Zakończenie programu',async()=>{quitting=true;await engine.shutdown();});
+    app.quit();
+  } catch(e){quitting=false;dialog.showErrorBox('Nie można zakończyć programu',e.message);}
 }
 
 app.whenReady().then(async () => {
@@ -221,6 +218,7 @@ const wrap = (fn) => async (_e, ...args) => {
   try { return { ok: true, data: await fn(...args) }; }
   catch (e) { const m = traduz(e); if (engine) engine.log('Błąd:', m); return { ok: false, error: m }; }
 };
+const guarded = (name, fn) => wrap((...args)=>engine.operationGuard.run(name,()=>fn(...args)));
 function traduz(e) {
   const m = e.errorMessage || e.message || String(e);
   const map = {
@@ -243,10 +241,10 @@ ipcMain.handle('senha', wrap((pw) => engine.checkPassword(pw)));
 ipcMain.handle('qrIniciar', wrap(() => { engine.startQr().catch((e) => send('erro', traduz(e))); return true; }));
 ipcMain.handle('qrCancelar', wrap(() => engine.cancelQr()));
 ipcMain.handle('pararReconexao', wrap(() => engine.pararReconexao()));
-ipcMain.handle('limparPrevias', wrap(() => engine.limparPrevias()));
-ipcMain.handle('montar', wrap((letter) => doMount(letter)));
-ipcMain.handle('desmontar', wrap(() => engine.unmount()));
-ipcMain.handle('instalarWinfsp', wrap(async () => {
+ipcMain.handle('limparPrevias', guarded('limparPrevias', () => engine.limparPrevias()));
+ipcMain.handle('montar', guarded('montar', (letter) => doMount(letter)));
+ipcMain.handle('desmontar', guarded('desmontar', () => engine.unmount()));
+ipcMain.handle('instalarWinfsp', guarded('instalarWinfsp', async () => {
   const ok = await instalarWinfsp();
   if (!ok) throw new Error('WinFsp nie został zainstalowany. Spróbuj ponownie i kliknij „Tak”, gdy Windows poprosi o zgodę.');
   // estava no modo limitado: remonta no modo completo
@@ -255,18 +253,18 @@ ipcMain.handle('instalarWinfsp', wrap(async () => {
 }));
 ipcMain.handle('abrirUnidade', wrap(() => { if (engine.mounter.letter) shell.openPath(`${engine.mounter.letter}:\\`); }));
 ipcMain.handle('letras', wrap(() => engine.refreshLetters()));
-ipcMain.handle('backup', wrap(() => engine.backupNow()));
+ipcMain.handle('backup', guarded('backup', () => engine.backupNow()));
 ipcMain.handle('conversas', wrap(() => engine.listarConversas()));
-ipcMain.handle('salvarSync', wrap((o) => engine.salvarSync(o)));
-ipcMain.handle('sincronizar', wrap(() => { engine.sincronizar().catch((e) => send('erro', traduz(e))); return true; }));
-ipcMain.handle('buscarMudancas', wrap(() => engine.buscarMudancas()));
-ipcMain.handle('verificarIndice', wrap(() => engine.verificarIndice()));
+ipcMain.handle('salvarSync', guarded('salvarSync', (o) => engine.salvarSync(o)));
+ipcMain.handle('sincronizar', guarded('sincronizar', () => engine.sincronizar()));
+ipcMain.handle('buscarMudancas', guarded('buscarMudancas', () => engine.buscarMudancas()));
+ipcMain.handle('verificarIndice', guarded('verificarIndice', () => engine.verificarIndice()));
 ipcMain.handle('findDuplicates', wrap(() => engine.findDuplicates()));
-ipcMain.handle('restoreTrash', wrap(id => engine.restoreTrash(String(id))));
+ipcMain.handle('restoreTrash', guarded('restoreTrash', id => engine.restoreTrash(String(id))));
 ipcMain.handle('trashContents', wrap(id => engine.trashContents(String(id))));
-ipcMain.handle('restoreTrashMany', wrap(ids => engine.restoreTrashMany(Array.isArray(ids)?ids.map(String):[])));
-ipcMain.handle('reativarPasta', wrap((k) => engine.reativarPasta(k)));
-ipcMain.handle('sair', wrap(async () => { await engine.logout(); }));
+ipcMain.handle('restoreTrashMany', guarded('restoreTrashMany', ids => engine.restoreTrashMany(Array.isArray(ids)?ids.map(String):[])));
+ipcMain.handle('reativarPasta', guarded('reativarPasta', (k) => engine.reativarPasta(k)));
+ipcMain.handle('sair', guarded('sair', async () => { await engine.logout(); }));
 ipcMain.handle('abrirDados', wrap(() => shell.openPath(dataDir)));
 ipcMain.handle('opcoes', wrap(() => ({
   autoMount: config.autoMount !== false,
@@ -279,7 +277,7 @@ ipcMain.handle('opcoes', wrap(() => ({
   pastaCachePadrao: !config.pastaCache,
   portable: !!portableDir,
 })));
-ipcMain.handle('salvarOpcoes', wrap(async (o) => {
+ipcMain.handle('salvarOpcoes', guarded('salvarOpcoes', async (o) => {
   if ('autoMount' in o) config.autoMount = !!o.autoMount;
   if ('cacheSizeGB' in o) engine.setCacheSize(o.cacheSizeGB);
   if ('miniaturas' in o) engine.setMiniaturas(o.miniaturas);
@@ -297,14 +295,15 @@ ipcMain.handle('salvarOpcoes', wrap(async (o) => {
   }
   return true;
 }));
-ipcMain.handle('escolherPastaCache', wrap(async () => {
+ipcMain.handle('escolherPastaCache', guarded('escolherPastaCache', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Folder pamięci podręcznej TeleDisco', properties: ['openDirectory', 'createDirectory'], defaultPath: engine._pastaCache() });
   if (r.canceled || !r.filePaths[0]) return null;
   const p = r.filePaths[0];
   if (engine.mounter.letter && p.toUpperCase().startsWith(engine.mounter.letter + ':')) throw new Error('Pamięć podręczna nie może znajdować się wewnątrz dysku TeleDisco.');
   return path.join(p, 'TeleDisco-cache');
 }));
-ipcMain.handle('cifraLigar', wrap((senha) => engine.ligarCifra(senha)));
-ipcMain.handle('cifraDesligar', wrap(() => engine.desligarCifra()));
-ipcMain.handle('cifraDesbloquear', wrap((senha) => engine.desbloquearCifra(senha)));
-ipcMain.handle('cifraTrocar', wrap((atual, nova) => engine.trocarSenhaCifra(atual, nova)));
+ipcMain.handle('cifraLigar', guarded('cifraLigar', (senha) => engine.ligarCifra(senha)));
+ipcMain.handle('cifraDesligar', guarded('cifraDesligar', () => engine.desligarCifra()));
+ipcMain.handle('cifraDesbloquear', guarded('cifraDesbloquear', (senha) => engine.desbloquearCifra(senha)));
+ipcMain.handle('cifraTrocar', guarded('cifraTrocar', (atual, nova) => engine.trocarSenhaCifra(atual, nova)));
+
