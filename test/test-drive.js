@@ -8,6 +8,9 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const assert = require('assert');
+const { execFile } = require('child_process');
+const { promisify } = require('util');
+const exec = promisify(execFile);
 const { IndexStore } = require('../src/index-store');
 const { DriveServer } = require('../src/webdav');
 const { Mounter, freeLetters } = require('../src/mount');
@@ -21,7 +24,7 @@ class FakeStorage {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
+const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 
 (async () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'teledisco-test-'));
@@ -55,8 +58,12 @@ const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
 
   // 2) montagem real
   const letter = (await freeLetters()).reverse()[0];
-  const mounter = new Mounter({ rclonePath: path.join(__dirname, '..', 'vendor', 'rclone.exe'), cacheDir: path.join(base, 'cache'), log: (...a) => console.log(...a) });
-  const m = await mounter.mount({ letter, port, token, label: 'TeleDiscoTeste', cacheSizeGB: 1 });
+  const logs = [];
+  const comCache = !process.argv.includes('--writes');
+  const mounter = new Mounter({ rclonePath: path.join(__dirname, '..', 'vendor', 'rclone.exe'), cacheDir: path.join(base, 'cache'), log: (...a) => { logs.push(a.join(' ')); console.log(...a); } });
+  const m = await mounter.mount({ letter, port, token, label: 'TeleDiscoTeste', cacheSizeGB: 1, comCache });
+  assert.strictEqual(m.mode, 'rclone', 'WinFsp/rclone required');
+  console.log('VFS mode:', comCache ? 'full' : 'writes');
   console.log('montado', m);
   try {
     const root = `${letter}:\\`;
@@ -68,7 +75,13 @@ const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
 
     await fsp.mkdir(path.join(root, 'Nova Pasta', 'Sub'), { recursive: true });
     const big = crypto.randomBytes(12 * 1024 * 1024);
-    await fsp.writeFile(path.join(root, 'Nova Pasta', 'Sub', 'grande.dat'), big);
+    const source = path.join(base, 'local.bin');
+    const target = path.join(root, 'Nova Pasta', 'Sub', 'grande.dat');
+    await fsp.writeFile(source, big);
+    const quote = p => "'" + p.replaceAll("'", "''") + "'";
+    // Copy with ordinary Win32 operations, then set attributes and times (Double Commander scenario).
+    const script = "$ErrorActionPreference='Stop'; $s=" + quote(source) + "; $p=" + quote(target) + "; [IO.File]::Copy($s,$p); [IO.File]::SetAttributes($p,[IO.FileAttributes]::Archive); $d=[datetime]'2020-03-04T05:06:07Z'; [IO.File]::SetLastWriteTimeUtc($p,$d); [IO.File]::SetCreationTimeUtc($p,$d); [IO.File]::SetLastAccessTimeUtc($p,$d)";
+    await exec('powershell.exe', ['-NoProfile', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { timeout: 60000 });
     await fsp.writeFile(path.join(root, 'nota.txt'), 'olá TeleDisco');
     await fsp.rename(path.join(root, 'nota.txt'), path.join(root, 'Nova Pasta', 'nota-movida.txt'));
     // espera o write-back do rclone enviar
@@ -83,6 +96,7 @@ const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
     const chunks = [];
     for (const p of n.parts) for await (const b of storage.readRange(p, 0, p.size - 1)) chunks.push(b);
     assert.strictEqual(sha(Buffer.concat(chunks)), sha(big), 'conteúdo enviado difere');
+    assert.strictEqual(sha(await fsp.readFile(target)), sha(big), 'read-back via WinFsp differs');
     assert.ok(index.get('/Nova Pasta/nota-movida.txt'), 'renomear entre pastas falhou');
     console.log('OK: escrita, pastas e mover pela unidade');
 
@@ -91,9 +105,8 @@ const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
     assert.ok(!index.get('/Nova Pasta'), 'apagar pasta falhou');
     console.log('OK: apagar pasta; mensagens apagadas:', storage.deleted.length);
     assert.ok(!fs.existsSync(path.join(base, 'temp')), 'envio direto não pode criar pasta temporária');
-    const cacheBytes = fs.existsSync(path.join(base, 'cache')) ? fs.readdirSync(path.join(base, 'cache'), { recursive: true }).map((f) => { try { const st = fs.statSync(path.join(base, 'cache', f)); return st.isFile() ? st.size : 0; } catch { return 0; } }).reduce((a, b) => a + b, 0) : 0;
-    assert.strictEqual(cacheBytes, 0, 'modo direto não pode guardar cache no disco');
-    console.log('OK: nada gravado no disco local (sem temp e sem cache)');
+    assert(!logs.some(line => /Can't open for write without O_TRUNC|can't change size without --vfs-cache-mode/i.test(line)), 'rclone reported incompatible VFS file operation');
+    console.log('OK: copy, attribute/time calls and content verification through WinFsp');
   } finally {
     await mounter.unmount();
     await server.close();
