@@ -17,6 +17,11 @@ for (const source of [html, ui, main, preload]) {
 assert.match(main, /setWindowOpenHandler\(\(\) => \(\{ action: 'deny' \}\)\)/);
 assert.match(html, /Zamontuj dysk/);
 assert.match(html, /Szyfrowanie plików/);
+assert.match(html, /name="modoEnvio" value="cache" checked/);
+assert.match(html, /Z pamięcią podręczną na dysku \(zalecane\)/);
+assert.doesNotMatch(html, /Przesyłanie bezpośrednie \(zalecane\)/);
+assert.doesNotMatch(html, /Wersja testowa|aviso beta/i);
+assert.match(main, /modoEnvio: engine\.modoEnvio\(\)/);
 assert.match(ui, /toLocaleString\('pl-PL'/);
 const config = JSON.parse(read('package.json'));
 assert.deepStrictEqual(config.build.nsis.installerLanguages, ['pl_PL']);
