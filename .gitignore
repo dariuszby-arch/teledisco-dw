@@ -17,3 +17,7 @@ artigo/
 
 # configurações locais
 .claude/
+
+# Linux build dependencies
+vendor/rclone
+artifacts/
