@@ -183,7 +183,7 @@ $('letra').addEventListener('focus', () => api.letras());
 
 let pastaCacheEscolhida; // undefined = não mudou; '' = padrão
 const modoEscolhido = () => (document.querySelector('input[name=modoEnvio]:checked') || {}).value || 'cache';
-const atualizaModo = () => $('lblCache').classList.toggle('oculto', modoEscolhido() !== 'cache');
+const atualizaModo = () => $('lblCache').classList.remove('oculto'); // Oba tryby buforują zapis.
 document.querySelectorAll('input[name=modoEnvio]').forEach((r) => r.addEventListener('change', atualizaModo));
 async function carregarOpcoes() {
   const o = await chamar(null, 'opcoes');
