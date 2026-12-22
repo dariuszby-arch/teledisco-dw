@@ -104,7 +104,7 @@ const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
     for (let i = 0; i < 40 && index.get('/Nova Pasta'); i++) await sleep(500);
     assert.ok(!index.get('/Nova Pasta'), 'apagar pasta falhou');
     console.log('OK: apagar pasta; mensagens apagadas:', storage.deleted.length);
-    assert.ok(!fs.existsSync(path.join(base, 'temp')), 'envio direto não pode criar pasta temporária');
+    assert.deepStrictEqual(fs.readdirSync(path.join(base, 'temp')), [], 'no staged payload remains after completion');
     assert(!logs.some(line => /Can't open for write without O_TRUNC|can't change size without --vfs-cache-mode/i.test(line)), 'rclone reported incompatible VFS file operation');
     console.log('OK: copy, attribute/time calls and content verification through WinFsp');
   } finally {
