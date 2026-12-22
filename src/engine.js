@@ -6,12 +6,12 @@ const crypto = require('crypto');
 const { IndexStore } = require('./index-store');
 const { TelegramStorage } = require('./telegram');
 const { DriveServer } = require('./webdav');
-const { Mounter, winfspInstalled, freeLetters, limparCacheAntigo } = require('./mount');
+const { limparCacheAntigo } = require('./mount');
+const { Mounter, fuseAvailable } = require('./mount-linux');
 const { lerChaveEmbutida } = require('./chave-api');
 const QRCode = require('qrcode');
 const { importarConversas, mesclarIndices } = require('./sync');
 const { Pastas } = require('./pastas');
-const { Miniaturas } = require('./miniaturas');
 const cifra = require('./cifra');
 
 function normalizaTelefone(p) {
@@ -56,8 +56,7 @@ class Engine {
     this.index = new IndexStore(path.join(dataDir, 'indice.json'));
     this.server = null;
     this.mounter = new Mounter({ rclonePath, cacheDir: path.join(this._pastaCache(), 'cache'), log: this.log });
-    this.mounter.onUnexpectedExit = () => { this.miniaturas.parar(); this.log('Dysk został nieoczekiwanie odmontowany.'); this._emit(); };
-    this.miniaturas = new Miniaturas({ dir: dataDir, index: this.index, letra: () => (this.mounter.mode === 'rclone' ? this.mounter.letter : null), log: this.log, onChange: () => this._emit() });
+    this.mounter.onUnexpectedExit = () => { if (this.status === 'montado') this.status = 'conectado'; this.log('Dysk został nieoczekiwanie odmontowany.'); this._emit(); };
     this.user = null;
     // reconectando | desconectado | aguardando-qr | aguardando-codigo | aguardando-senha | conectado | montado
     this.status = this.config.session && this._api() ? 'reconectando' : 'desconectado';
@@ -71,7 +70,7 @@ class Engine {
   _pastaCache() { return this.config.pastaCache || this.dataDir; }
   _limitePrevias() { const mb = this.config.cachePreviasMB; return mb === undefined || mb === null ? 1024 : Math.max(0, Number(mb) || 0); }
 
-  async refreshLetters() { this._letters = await freeLetters(this.mounter.letter); this._emit(); return this._letters; }
+  async refreshLetters() { this._emit(); return []; }
 
   _emit() { clearTimeout(this._emitT); this._emitT = setTimeout(() => this.onState(this.state()), 100); }
 
@@ -85,15 +84,14 @@ class Engine {
       phone: this._phone || '',
       qr: this.qr,
       channel: this.config.channel ? { title: this.config.channel.title } : null,
-      mounted: this.mounter.letter ? { letter: this.mounter.letter, mode: this.mounter.mode } : null,
-      letter: this.config.letter || 'T',
+      mounted: this.mounter.mountPath ? { path: this.mounter.mountPath, mode: this.mounter.mode } : null,
+      mountPath: this.mounter.point,
       cacheSizeGB: this.config.cacheSizeGB || 10,
       modoEnvio: this.config.modoEnvio === 'cache' ? 'cache' : 'direto',
       pastaCache: this._pastaCache(),
       cachePreviasMB: this._limitePrevias(),
       cifra: this._cifraInfo(),
-      freeLetters: this._letters || [],
-      winfsp: winfspInstalled(),
+      fuse: fuseAvailable(),
       rclone: this.mounter.hasRclone(),
       stats: s,
       activity: this._atividadeVisivel(),
@@ -101,7 +99,6 @@ class Engine {
       dataDir: this.dataDir,
       sync: this._syncInfo(),
       previas: this.tg && this.tg.previas ? this.tg.previas.info() : null,
-      miniaturas: { ...this.miniaturas.info(), ligado: this.config.miniaturas !== false },
     };
   }
 
@@ -111,8 +108,7 @@ class Engine {
    */
   _atividadeVisivel() {
     if (!this.server) return [];
-    const mini = this.miniaturas.atual ? this.miniaturas.atual.split('/').pop() : null;
-    return [...this.server.active.values()].filter((a) => a.type !== 'baixando' || (a.name !== mini && a.done >= 8 * 1024 * 1024));
+    return [...this.server.active.values()].filter((a) => a.type !== 'baixando' || a.done >= 8 * 1024 * 1024);
   }
 
   _newClient(session) {
@@ -544,27 +540,19 @@ class Engine {
     const pa = this.pastas;
     this.server = new DriveServer({
       index: this.index, storage: this.tg, token: this.token, log: this.log, onActivity: () => this._emit(),
-      ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); this.miniaturas.priorizar(arqs); } },
+      ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); } },
     });
     await this.server.listen(0);
     this.log('Serwer lokalny gotowy na porcie', this.server.port);
   }
 
-  async mount(letter) {
+  async mount() {
     if (!this.server) throw new Error('Najpierw połącz się z Telegramem.');
-    if (this.mounter.letter) return this.state();
-    if (letter) { this.config.letter = letter; this.saveConfig(this.config); }
-    else {
-      // automático: usa a letra salva (padrão T) ou a primeira livre a partir do fim
-      const livres = await freeLetters();
-      const pref = this.config.letter || 'T';
-      if (!livres.includes(pref) && livres.length) { this.config.letter = livres.includes('T') ? 'T' : livres[livres.length - 1]; this.saveConfig(this.config); }
-    }
-    const r = await this.mounter.mount({ letter: this.config.letter || 'T', port: this.server.port, token: this.token, label: 'TeleDisco', cacheSizeGB: this.config.cacheSizeGB, comCache: this.config.modoEnvio === 'cache' });
+    if (this.mounter.mountPath) return this.state();
+    const r = await this.mounter.mount({ port: this.server.port, token: this.token, cacheSizeGB: this.config.cacheSizeGB, comCache: this.config.modoEnvio === 'cache' });
     this.status = 'montado';
-    if (r.mode === 'rclone' && this.config.miniaturas !== false) this.miniaturas.iniciar();
-    this._limparDisco(r.mode === 'rclone' && this.config.modoEnvio === 'cache');
-    this.log(`Dysk ${r.letter}: zamontowany (${r.mode === 'rclone' ? 'tryb pełny' : 'tryb natywny'}).`);
+    this._limparDisco(this.config.modoEnvio === 'cache');
+    this.log('Dysk zamontowany:', r.path);
     this._emit();
     return this.state();
   }
@@ -590,7 +578,6 @@ class Engine {
   }
 
   async unmount() {
-    this.miniaturas.parar();
     await this.mounter.unmount();
     if (this.status === 'montado') this.status = 'conectado';
     this.log('Dysk odmontowany.');
@@ -600,15 +587,6 @@ class Engine {
   async limparPrevias() {
     if (this.tg && this.tg.previas) await this.tg.previas.limpar();
     this.log('Pamięć podręczna odczytu wyczyszczona.');
-    this._emit();
-  }
-
-  /** Liga/desliga o pré-carregamento de ícones e miniaturas. */
-  setMiniaturas(ligado) {
-    this.config.miniaturas = !!ligado;
-    this.saveConfig(this.config);
-    if (!ligado) this.miniaturas.parar();
-    else if (this.mounter.mode === 'rclone') this.miniaturas.iniciar(2000);
     this._emit();
   }
 
@@ -657,7 +635,7 @@ class Engine {
       }
     }
     this._emit();
-    return remontar && !!this.mounter.letter;
+    return remontar && !!this.mounter.mountPath;
   }
 
   _scheduleBackup() {
@@ -700,9 +678,8 @@ class Engine {
   }
 
   async shutdown() {
+    await this.mounter.unmount();
     this._pararTimers();
-    this.miniaturas.parar();
-    await this.mounter.unmount().catch(() => {});
     if (this.index.rev && this._backupTimer) { clearTimeout(this._backupTimer); this._backupTimer = null; await this.backupNow().catch(() => {}); }
     try { this.index.saveNow(); } catch {}
     if (this.server) { await this.server.close(); this.server = null; }
