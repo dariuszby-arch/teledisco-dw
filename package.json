@@ -8,7 +8,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node test/test-ui-pl.js && node test/test-envio-cifra.js && node test/test-sync.js && node test/test-pastas.js && node test/test-login-cache.js && node test/test-index-audit.js && node test/test-dw6.js && node test/test-dw6-engine.js && node test/test-dw8-reads.js && node test/test-dw9-delete.js && node test/test-mount-linux.js && node test/test-drive-linux.js",
+    "test": "node test/test-ui-pl.js && node test/test-classic-upload.js && node test/test-envio-cifra.js && node test/test-sync.js && node test/test-pastas.js && node test/test-login-cache.js && node test/test-index-audit.js && node test/test-dw6.js && node test/test-dw6-engine.js && node test/test-dw8-reads.js && node test/test-dw9-delete.js && node test/test-mount-linux.js && node test/test-drive-linux.js",
     "dist": "electron-builder --linux deb AppImage --x64 --publish never"
   },
   "build": {
@@ -45,7 +45,7 @@
       "icon": "assets/icon.png",
       "category": "Utility",
       "executableName": "teledisco-dw",
-      "artifactName": "TeleDisco-DW1-PL-FIX10-MX-Linux-x64.${ext}",
+      "artifactName": "TeleDisco-DW1-PL-FIX11-MX-Linux-x64.${ext}",
       "desktop": {
         "entry": {
           "Name": "TeleDisco DW",

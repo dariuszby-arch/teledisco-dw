@@ -31,7 +31,7 @@ async function prepareMount(point) {
 function rcloneArgs({ point, port, cacheDir, conf, cacheSizeGB, comCache }) {
   return [
     'mount', ':webdav:', point, `--webdav-url=http://127.0.0.1:${port}/`, '--webdav-vendor=other',
-    ...(comCache ? ['--vfs-cache-mode=full', `--vfs-cache-max-size=${cacheSizeGB || 10}G`, '--vfs-cache-max-age=168h', '--vfs-write-back=3s'] : ['--vfs-cache-mode=off']),
+    `--vfs-cache-mode=${comCache === false ? 'writes' : 'full'}`, `--vfs-cache-max-size=${cacheSizeGB || 10}G`, '--vfs-cache-max-age=168h', '--vfs-write-back=3s',
     '--vfs-read-chunk-size=16M', '--vfs-read-chunk-size-limit=256M', '--buffer-size=1M',
     '--dir-cache-time=10s', '--poll-interval=0', '--timeout=2h', '--contimeout=30s',
     '--low-level-retries=20', '--transfers=2', '--umask=077', `--cache-dir=${cacheDir}`,

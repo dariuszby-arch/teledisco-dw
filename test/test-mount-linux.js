@@ -23,7 +23,7 @@ const autostart = require('../src/autostart-linux');
       const args = rcloneArgs({ point, port: 43210, cacheDir: temp, conf: path.join(temp,'rclone.conf'), cacheSizeGB: 1, comCache });
       assert(args.includes(point));
       assert(args.includes('--umask=077'));
-      assert(args.includes('--vfs-cache-mode=' + (comCache ? 'full' : 'off')));
+      assert(args.includes('--vfs-cache-mode=' + (comCache ? 'full' : 'writes')));
       assert(!args.some(a => /FileSystemName|--volname|--allow-other|bearer-token|taskkill/i.test(a)));
     }
     process.env.XDG_CONFIG_HOME = temp;

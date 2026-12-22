@@ -72,6 +72,7 @@ class Engine {
 
   /** Onde ficam os caches (padrão: pasta de dados; a pessoa pode escolher outro disco em Opções). */
   _pastaCache() { return this.config.pastaCache || this.dataDir; }
+  modoEnvio() { return this.config.modoEnvio === 'direto' ? 'direto' : 'cache'; }
   _limitePrevias() { const mb = this.config.cachePreviasMB; return mb === undefined || mb === null ? 1024 : Math.max(0, Number(mb) || 0); }
 
   async refreshLetters() { this._emit(); return []; }
@@ -91,7 +92,7 @@ class Engine {
       mounted: this.mounter.mountPath ? { path: this.mounter.mountPath, mode: this.mounter.mode } : null,
       mountPath: this.mounter.point,
       cacheSizeGB: this.config.cacheSizeGB || 10,
-      modoEnvio: this.config.modoEnvio === 'cache' ? 'cache' : 'direto',
+      modoEnvio: this.modoEnvio(),
       pastaCache: this._pastaCache(),
       cachePreviasMB: this._limitePrevias(),
       cifra: this._cifraInfo(),
@@ -729,19 +730,20 @@ class Engine {
     this.token = crypto.randomBytes(24).toString('hex');
     const pa = this.pastas;
     this.server = new DriveServer({
-      index: this.index, storage: this.tg, token: this.token, log: this.log, onActivity: () => this._emit(), onOperation: (...a) => this.recordOperation(...a),
+      index: this.index, storage: this.tg, tmpDir: () => path.join(this._pastaCache(), 'dw11-upload'), token: this.token, log: this.log, onActivity: () => this._emit(), onOperation: (...a) => this.recordOperation(...a),
       ganchos: { chaveCifra: () => (this.config.cifrar && this.tg && this.tg.chave) || null, podeAbrirCifrado: () => !!(this.tg && this.tg.chave), canalPara: (p) => pa.canalPara(p), aoCriarPasta: (p) => pa.aoCriarPasta(p), aoMover: (a, b, c) => pa.aoMover(a, b, c), antesDeApagar: (p) => pa.antesDeApagar(p), aoListar: (arqs) => { if (this.tg) this.tg.preaquecer(arqs); } },
     });
     await this.server.listen(0);
     this.log('Serwer lokalny gotowy na porcie', this.server.port);
+    this.log('Przesyłanie klasyczne: GramJS, 8 równoległych fragmentów (FIX11).');
   }
 
   async mount() {
     if (!this.server) throw new Error('Najpierw połącz się z Telegramem.');
     if (this.mounter.mountPath) return this.state();
-    const r = await this.mounter.mount({ port: this.server.port, token: this.token, cacheSizeGB: this.config.cacheSizeGB, comCache: this.config.modoEnvio === 'cache' });
+    const r = await this.mounter.mount({ port: this.server.port, token: this.token, cacheSizeGB: this.config.cacheSizeGB, comCache: this.modoEnvio() === 'cache' });
     this.status = 'montado';
-    this._limparDisco(this.config.modoEnvio === 'cache');
+    this._limparDisco(this.modoEnvio() === 'cache');
     this.log('Dysk zamontowany:', r.path);
     this._emit();
     return this.state();
@@ -788,13 +790,13 @@ class Engine {
 
   /**
    * Opções de cache/envio. Devolve true se a unidade precisa ser remontada para valer.
-   * modoEnvio: 'direto' (padrão, nada no disco) | 'cache' (cópia rápida, guarda no disco).
+   * modoEnvio: 'cache' (domyślny) | 'direto' (cache tylko zapisu).
    */
   setOpcoesCache({ modoEnvio, cachePreviasMB, pastaCache }) {
     let remontar = false;
     if (modoEnvio !== undefined) {
-      const m = modoEnvio === 'cache' ? 'cache' : 'direto';
-      if ((this.config.modoEnvio === 'cache' ? 'cache' : 'direto') !== m) remontar = true;
+      const m = modoEnvio === 'direto' ? 'direto' : 'cache';
+      if ((this.modoEnvio()) !== m) remontar = true;
       this.config.modoEnvio = m;
     }
     if (pastaCache !== undefined) {
@@ -804,7 +806,7 @@ class Engine {
         this.config.pastaCache = nova || undefined;
         this.mounter.cacheDir = path.join(this._pastaCache(), 'cache');
         if (this.tg && this.tg.previas) { this.tg.previas.limpar().catch(() => {}); }
-        remontar = remontar || this.config.modoEnvio === 'cache';
+        remontar = remontar || this.modoEnvio() === 'cache';
         this._trocarPrevias = true;
       }
     }

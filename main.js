@@ -248,7 +248,7 @@ ipcMain.handle('opcoes', wrap(() => ({
   autoMount: config.autoMount !== false,
   autoStart: autostart.enabled(),
   cacheSizeGB: config.cacheSizeGB || 10,
-  modoEnvio: config.modoEnvio === 'cache' ? 'cache' : 'direto',
+  modoEnvio: engine.modoEnvio(),
   cachePreviasMB: engine._limitePrevias(),
   pastaCache: engine._pastaCache(),
   pastaCachePadrao: !config.pastaCache,

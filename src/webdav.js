@@ -4,6 +4,8 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
+const { classicUpload } = require('./classic-upload');
 const crypto = require('crypto');
 const { norm, parentOf, baseOf, tagParte: tagMsg } = require('./index-store');
 
@@ -25,13 +27,14 @@ class DriveServer {
    * @param {object} o
    * @param {import('./index-store').IndexStore} o.index
    * @param {object} o.storage  backend com uploadFile/readRange/deleteMessages
-   * @param {string} [o.tmpDir] (não usado: o envio é direto, sem arquivo temporário)
+   * @param {string|function} [o.tmpDir] pasta local de preparação dos envios
    * @param {string} [o.token]  token Bearer exigido (rclone envia)
    */
   constructor({ index, storage, tmpDir, token, log, onActivity, onOperation, ganchos }) {
     this.index = index;
     this.ganchos = ganchos || {}; // canalPara, aoCriarPasta, aoMover, antesDeApagar (pastas = canais)
     this.storage = storage;
+    this.tmpDir = tmpDir || path.join(os.tmpdir(), 'teledisco-dw11');
     this.token = token || null;
     this.log = log || (() => {});
     this.onActivity = onActivity || (() => {});
@@ -257,7 +260,7 @@ class DriveServer {
     const existing = this.index.get(p);
     if (existing && existing.type === 'dir') { await this._readBody(req); res.writeHead(405); return res.end(); }
 
-    // Envio direto: o que chega da unidade vai na hora para o Telegram, sem passar por arquivo no disco.
+    // FIX11: cada parte é preparada em arquivo local e enviada por GramJS (8 workers).
     // Arquivos acima de 1,9 GB viram várias mensagens (limite de 2 GB por arquivo do Telegram).
     const name = baseOf(p);
     const cl = req.headers['content-length'];
@@ -269,12 +272,12 @@ class DriveServer {
     let ref = null, envio = null, noEnvio = 0, enviadoAntes = 0;
     try {
       ref = this.ganchos.canalPara ? await this.ganchos.canalPara(p) : null;
-      const abrir = () => {
+      const abrir = async () => {
         const i = parts.length;
         const tam = total !== null ? Math.min(PART_SIZE, total - i * PART_SIZE) : null;
         const multi = nPartes === null ? null : nPartes > 1;
         const nomeTg = chave ? `${crypto.randomBytes(8).toString('hex')}.tdc` : (multi || (multi === null && i > 0) ? `${name}.parte${String(i + 1).padStart(3, '0')}` : name);
-        envio = this.storage.novoEnvio({ nome: nomeTg, tamanho: tam, ref, cifrar: chave, onProgress: (n) => { t.done = enviadoAntes + n; if (Date.now() - (t.aviso || 0) > 1000) { t.aviso = Date.now(); this.onActivity(); } } });
+        envio = await classicUpload({ storage: this.storage, tmpDir: typeof this.tmpDir === 'function' ? this.tmpDir() : this.tmpDir, name: nomeTg, size: tam, ref, key: chave, log: this.log, onProgress: (n) => { t.done = enviadoAntes + n; if (Date.now() - (t.aviso || 0) > 1000) { t.aviso = Date.now(); this.onActivity(); } } });
         noEnvio = 0;
       };
       const fechar = async () => {
@@ -282,6 +285,7 @@ class DriveServer {
         const caption = chave ? '🔒 Xerife TeleDisco (arquivo cifrado)' : `📁 ${p}${nPartes > 1 || (nPartes === null && i > 0) ? ` (parte ${i + 1}${nPartes ? '/' + nPartes : ''})` : ''}`;
         const r = await envio.concluir(caption);
         enviadoAntes += r.size;
+        t.done = enviadoAntes;
         const x = ref ? { msgId: r.msgId, size: r.size, chat: ref, dono: true } : { msgId: r.msgId, size: r.size };
         if (r.cx) x.cx = r.cx;
         parts.push(x);
@@ -291,7 +295,7 @@ class DriveServer {
       req.on('aborted', () => { fim = true; });
       for await (let chunk of req) {
         while (chunk.length) {
-          if (!envio) abrir();
+          if (!envio) await abrir();
           const take = Math.min(chunk.length, PART_SIZE - noEnvio);
           await envio.escrever(chunk.subarray(0, take));
           noEnvio += take;
@@ -301,10 +305,11 @@ class DriveServer {
       }
       if (fim || req.aborted) throw new Error('Wysyłanie anulowane');
       if (envio && noEnvio > 0) await fechar();
+      if (fim || req.aborted) throw new Error('Wysyłanie anulowane');
       const recebido = parts.reduce((a, x) => a + x.size, 0);
       if (total !== null && recebido !== total) throw new Error(`Niepełne wysyłanie (${recebido} z ${total} bajtów)`);
     } catch (e) {
-      if (envio) envio.cancelar();
+      if (envio) await envio.cancelar();
       // desfaz o que já subiu
       if (parts.length) { require('./dw6').retire(this.index.meta, parts); this.index.changed(); this.storage.deleteMessages(parts.map((x) => x.msgId), ref).catch(() => {}); }
       this.onOperation('Błąd wysyłania', p);
