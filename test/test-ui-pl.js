@@ -33,4 +33,11 @@ assert.match(ui, /toLocaleString\('pl-PL'/);
 const config = JSON.parse(read('package.json'));
 assert.deepStrictEqual(config.build.nsis.installerLanguages, ['pl_PL']);
 assert.strictEqual(config.build.nsis.language, '1045');
+// FIX9: no active trash navigation or purge controls. Only conditional legacy recovery.
+assert.doesNotMatch(html, /data-tela="kosz"|id="trashDelete"|id="trashEmpty"/);
+assert.match(html, /id="legacyRecoveryCard"/);
+assert.match(ui, /legacyRecoveryCard'\)\.classList\.toggle\('oculto',!logado\|\|!legacy\.length\)/);
+assert.doesNotMatch(preload, /purgeTrash/);
+assert.match(read('src/engine.js'), /requireUnmounted\(\)/);
+assert.doesNotMatch(read('src/webdav.js'), /this\.index\.trash\(/);
 console.log('OK: polski interfejs, identyfikatory kontrolek i brak odnośników promocyjnych');

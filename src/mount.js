@@ -4,7 +4,6 @@
 // Modo reserva: cliente WebDAV nativo do Windows (net use) — limite de 50 MB por arquivo.
 const { spawn, execFile } = require('child_process');
 const fs = require('fs');
-const { RcloneControl } = require('./rclone-control');
 const path = require('path');
 
 function winfspInstalled() {
@@ -135,14 +134,12 @@ class Mounter {
       `--config=${this._emptyConf()}`,
     ];
     this.log('Montowanie przez rclone na', `${letter}:`, comCache === false ? '(pamięć podręczna tylko zapisu)' : '(pełna pamięć podręczna na dysku)');
-    const rc = new RcloneControl();
-    const proc = spawn(this.rclonePath, [...args,...rc.args()], { env:rc.env(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    this.rc=rc;
+    const proc = spawn(this.rclonePath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     this.proc = proc;
     let lastErr = '';
     // Ignorujemy jedynie komunikaty informacyjne, nie błędy zapisu VFS.
     const RUIDO = /is recommended for this remote|symlinks not supported|have no hashes in common/i;
-    const onData = (d) => { rc.observe(d); for (const s of d.toString().split(/\r?\n/).map((x) => x.trim()).filter(Boolean)) { if (RUIDO.test(s)) continue; lastErr = s; this.log('[rclone]', s); } };
+    const onData = (d) => { for (const s of d.toString().split(/\r?\n/).map((x) => x.trim()).filter(Boolean)) { if (RUIDO.test(s)) continue; lastErr = s; this.log('[rclone]', s); } };
     proc.stdout.on('data', onData);
     proc.stderr.on('data', onData);
     let exited = false;
@@ -166,10 +163,6 @@ class Mounter {
     if (!r.ok) throw new Error('Błąd trybu natywnego (net use): ' + r.out.trim() + '\nZainstaluj WinFsp, aby korzystać z pełnego trybu.');
     this.mode = 'netuse'; this.letter = letter;
     return { mode: 'netuse', letter };
-  }
-
-  async refreshDirectories() {
-    if(this.mode==='rclone' && this.proc && this.rc) await this.rc.forget();
   }
 
   async unmount() {
