@@ -336,7 +336,7 @@ class DriveServer {
     // apaga só mensagens dos canais do TeleDisco (principal e pastas); conversas importadas nunca são apagadas
     const grupos = new Map();
     for (const x of parts) {
-      if (x.chat && !x.dono) continue;
+      if (x.chat && (!x.dono || x.chat.type!=='channel')) continue;
       if (used.has(tagMsg(x))) continue;
       const k = x.chat ? JSON.stringify(x.chat) : '';
       if (!grupos.has(k)) grupos.set(k, new Set());
@@ -352,12 +352,12 @@ class DriveServer {
   async _delete(req, res, p) {
     if (!this.index.get(p) || p === '/') throw Object.assign(new Error('Nie znaleziono elementu do usunięcia'), {code:'ENOENT'});
     const manter = this.ganchos.antesDeApagar ? this.ganchos.antesDeApagar(p) : false;
-    if (!manter && this.ganchos.kosz) { this.index.trash(p); this.onOperation('Przeniesiono do kosza', p); }
-    else {
-      const removed = this.index.remove(p, {remember: !manter});
-      if (!manter) await this._deleteOrphans(removed);
-      this.onOperation(manter ? 'Odłączono folder kanału' : 'Usunięto', p);
-    }
+    // FIX9: permanent deletion, as in FIX5. Never add new records to the old trash.
+    // Existing legacy trash references remain protected by usedTags().
+    const removed = this.index.remove(p, {remember: !manter});
+    this.index.saveNow();
+    if (!manter) await this._deleteOrphans(removed);
+    this.onOperation(manter ? 'Odłączono folder kanału' : 'Usunięto', p);
     res.writeHead(204);
     res.end();
   }

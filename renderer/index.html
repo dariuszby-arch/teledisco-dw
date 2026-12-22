@@ -17,7 +17,6 @@
     <button class="nav ativo" data-tela="unidade">Dysk</button>
     <button class="nav" data-tela="sync">Synchronizacja</button>
     <button class="nav" data-tela="opcoes">Ustawienia</button>
-    <button class="nav" data-tela="kosz">Kosz</button>
     <button class="nav" data-tela="registro">Dziennik</button>
   </nav>
   <div class="usuario" id="usuario"></div>
@@ -213,8 +212,14 @@
         </details>
       </div>
     </div>
+    <div class="cartao oculto" id="legacyRecoveryCard">
+      <h2>Odzyskiwanie danych z poprzednich wersji</h2>
+      <p class="dica">Zachowano pliki usunięte przez starszą wersję. Można je odzyskać wyłącznie po odmontowaniu dysku.</p>
+      <button class="sec" id="btLegacyRecovery">Pokaż zachowane elementy</button>
+    </div>
     <div class="cartao">
       <h2>Konto i dane</h2>
+      <p class="aviso">Usuwanie plików z dysku jest trwałe — nowe usunięcia nie trafiają do kosza. Usunięcie folderu powiązanego z kanałem odłącza go zgodnie z dotychczasową zasadą.</p>
       <p class="dica">Pliki są przechowywane na kanale prywatnym <b id="nomeCanal">Xerife TeleDisco</b>. Indeks (nazwy i foldery) również jest zapisywany i przypinany na kanale.</p>
       <div class="acoes">
         <button class="sec" id="btBackup">Zapisz indeks w Telegramie teraz</button>
@@ -225,20 +230,21 @@
   </section>
 
   <section id="telaKosz" class="tela oculto">
-    <h1>Kosz</h1>
+    <h1>Odzyskiwanie danych z poprzednich wersji</h1>
+    <div class="acoes"><button class="sec" id="btRecoveryBack">Wróć do ustawień</button></div>
     <div class="cartao">
-      <p class="dica">Usunięte z dysku pliki pozostają w Telegramie do trwałego usunięcia. Całe foldery powiązane z kanałami przywraca się w zakładce Synchronizacja.</p>
+      <p class="dica">Funkcja kosza jest wyłączona. Wyświetlane są wyłącznie zachowane dane z poprzednich wersji. Po zakończeniu transferów odmontuj dysk, przywróć dane, a następnie zamontuj go ponownie.</p>
       <div class="trash-toolbar">
-        <label class="trash-search">Szukaj w koszu<input type="search" id="trashSearch" placeholder="Nazwa lub ścieżka pliku"></label>
+        <label class="trash-search">Szukaj w zachowanych danych<input type="search" id="trashSearch" placeholder="Nazwa lub ścieżka pliku"></label>
         <div class="acoes">
           <button class="sec" id="trashRestore">Przywróć zaznaczone</button>
-          <button class="perigo" id="trashDelete">Usuń zaznaczone</button>
-          <button class="perigo" id="trashEmpty">Opróżnij kosz</button>
+
+
         </div>
       </div>
       <p class="sub" id="trashStats"></p>
       <div class="trash-browser">
-        <aside class="trash-tree" aria-label="Katalogi kosza">
+        <aside class="trash-tree" aria-label="Katalogi zachowanych danych">
           <div class="trash-panel-heading">Katalogi</div>
           <div id="trashFolders" class="trash-folders"></div>
         </aside>

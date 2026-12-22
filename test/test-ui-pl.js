@@ -28,4 +28,11 @@ assert.deepStrictEqual(config.build.linux.target, ['deb', 'AppImage']);
 assert(config.build.deb.depends.includes('fuse3'));
 assert.doesNotMatch(html.replace(/<[^>]+>/g, ''), /Wersja testowa|WinFsp|Windows|Eksplorator/i);
 assert.match(html, /Otwórz w Thunarze/);
+// FIX9: no active trash navigation or purge controls. Only conditional legacy recovery.
+assert.doesNotMatch(html, /data-tela="kosz"|id="trashDelete"|id="trashEmpty"/);
+assert.match(html, /id="legacyRecoveryCard"/);
+assert.match(ui, /legacyRecoveryCard'\)\.classList\.toggle\('oculto',!logado\|\|!legacy\.length\)/);
+assert.doesNotMatch(preload, /purgeTrash/);
+assert.match(read('src/engine.js'), /requireUnmounted\(\)/);
+assert.doesNotMatch(read('src/webdav.js'), /this\.index\.trash\(/);
 console.log('OK: polski interfejs, identyfikatory kontrolek i brak odnośników promocyjnych');

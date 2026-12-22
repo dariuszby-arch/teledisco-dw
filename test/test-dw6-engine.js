@@ -26,6 +26,10 @@ const ref={type:'channel',id:'123',hash:'456'};
   e.server=new DriveServer({index:e.index,storage:e.tg});
   e.index.mkdirp('/A');e.index.putFile('/A/file',{size:9,parts:[{msgId:3,size:9,chat:ref,dono:true}]});
   const id=e.index.trash('/A/file');
+  e.mounter={mountPath:'/tmp/TeleDisco'};
+  assert.throws(()=>e.restoreTrash(id),/Odmontuj dysk/);
+  assert.equal(dw.summary(e.index.meta).length,1);
+  e.mounter=null;
   // Unavailable source: preserve trash.
   present=false;await assert.rejects(e.restoreTrash(id),/niedostępne/);assert.equal(dw.summary(e.index.meta).length,1);present=true;
   // A failed remote index write must never delete anything and restores the trash record.

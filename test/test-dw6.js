@@ -41,12 +41,13 @@ const request=(srv,method,p,headers={})=>new Promise((resolve,reject)=>{
   i.putFile('/A/a (2).bin',{size:9,parts:[part(4)]});
   assert.equal(dw.candidates(i.nodes.values()).length,1,'same-name/size candidates are separate from exact references');
   await srv.listen();
-  assert.equal(await request(srv,'DELETE','/B/a.bin'),204);
+  // Simulate an existing trash record from FIX6–FIX8; FIX9 DELETE is covered separately.
+  i.trash('/B/a.bin');
   assert(!i.get('/B/a.bin'));
   const entry=dw.summary(i.meta)[0];
   assert.equal(entry.path,'/B/a.bin');
   assert.equal(deleted.length,0);
-  assert.equal(operations[0][0],'Przeniesiono do kosza');
+  assert.equal(operations.length,0);
   assert(i.usedTags().has('c100:1'));
   const reloaded=mk('index');assert(reloaded.load());assert.equal(dw.summary(reloaded.meta).length,1);
   const stale=mesclarIndices(null,snapshot(reloaded),moved).json;

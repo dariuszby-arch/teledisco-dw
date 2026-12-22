@@ -113,7 +113,9 @@ function render(s) {
       at.appendChild(el);
     }
   }
-  renderTrash(s.trash || []);
+  const legacy=s.trash||[];
+  $('legacyRecoveryCard').classList.toggle('oculto',!logado||!legacy.length);
+  if(telaAtual==='kosz')renderTrash(legacy);
   $('operationHistory').textContent = (s.history||[]).map(h=>new Date(h.at).toLocaleString('pl-PL')+' — '+h.action+': '+h.source+(h.destination?' → '+h.destination:'')+(h.bytes!=null?' ('+fmt(h.bytes)+')':'')).join('\n') || 'Brak zapisanych operacji.';
   const log = $('log');
   const fim = log.scrollTop + log.clientHeight >= log.scrollHeight - 10;
@@ -129,7 +131,7 @@ const pathParent=p=>p.slice(0,p.lastIndexOf('/'))||'/';
 const under=(p,root)=>!root||root==='/'||p===root||p.startsWith(root+'/');
 function renderTrash(items) {
   const snapshot=JSON.stringify(items);
-  if(snapshot===trashRendered)return;
+  if(snapshot===trashRendered){drawTrash();return;}
   trashRendered=snapshot;trashItems=items;
   const ids=new Set(items.map(x=>x.id));
   for(const id of trashSelected)if(!ids.has(id))trashSelected.delete(id);
@@ -145,10 +147,10 @@ function trashFiltered(){
 }
 function trashControls(filtered,page){
   const n=trashSelected.size;
-  $('trashRestore').disabled=trashBusy||!n;$('trashDelete').disabled=trashBusy||!n;$('trashEmpty').disabled=trashBusy||!trashItems.length;
+  $('trashRestore').disabled=trashBusy||!n||!!estado?.mounted;
   $('trashSelectResults').disabled=trashBusy||!filtered.length;$('trashClearSelection').disabled=trashBusy||!n;
   const pg=$('trashSelectPage');pg.disabled=trashBusy||!page.length;pg.checked=!!page.length&&page.every(e=>trashSelected.has(e.id));pg.indeterminate=page.some(e=>trashSelected.has(e.id))&&!pg.checked;
-  $('trashStats').textContent=trashItems.length.toLocaleString('pl-PL')+' elementów w koszu • '+fmt(trashItems.reduce((sum,e)=>sum+e.bytes,0))+' • zaznaczono: '+n;
+  $('trashStats').textContent=trashItems.length.toLocaleString('pl-PL')+' zachowanych elementów • '+fmt(trashItems.reduce((sum,e)=>sum+e.bytes,0))+' • zaznaczono: '+n;
 }
 function drawTrash(){
   const folders=new Map();
@@ -177,7 +179,7 @@ function drawTrash(){
     b.textContent=name+(b.dataset.trashSort===trashSort?(trashDescending?' ▼':' ▲'):'');
   }
   const body=$('trashList');body.replaceChildren();
-  if(!page.length){const tr=document.createElement('tr');const td=document.createElement('td');td.colSpan=6;td.textContent=trashItems.length?'Brak wyników.':'Kosz jest pusty.';td.className='trash-empty';tr.append(td);body.append(tr);}
+  if(!page.length){const tr=document.createElement('tr');const td=document.createElement('td');td.colSpan=6;td.textContent=trashItems.length?'Brak wyników.':'Brak zachowanych elementów.';td.className='trash-empty';tr.append(td);body.append(tr);}
   for(const e of page){
     const tr=document.createElement('tr');tr.classList.toggle('selected',trashSelected.has(e.id));
     const cell=(value,cls)=>{const td=document.createElement('td');td.textContent=value;td.title=value;if(cls)td.className=cls;tr.append(td);return td;};
@@ -211,25 +213,28 @@ $('trashSelectPage').onchange=()=>{
 $('trashSelectResults').onclick=()=>{for(const e of trashFiltered())trashSelected.add(e.id);drawTrash();};
 $('trashClearSelection').onclick=()=>{trashSelected.clear();drawTrash();};
 for(const b of document.querySelectorAll('[data-trash-sort]'))b.onclick=()=>{const key=b.dataset.trashSort;trashDescending=key===trashSort?!trashDescending:key==='at'||key==='bytes';trashSort=key;trashPage=0;drawTrash();};
-async function trashAction(restore,all){
-  if(trashBusy)return;
-  const ids=all?trashItems.map(e=>e.id):[...trashSelected];
-  if(!ids.length)return;
-  if(!restore&&!confirm((all?'Opróżnić cały kosz?':'Usunąć trwale zaznaczone elementy?')+'\nLiczba elementów: '+ids.length+'\nNieużywane własne wiadomości zostaną usunięte z Telegrama. Współdzielone i importowane wiadomości pozostaną.'))return;
-  trashBusy=true;drawTrash();$('trashStatus').textContent=restore?'Przywracanie elementów…':'Zapisywanie indeksu i usuwanie nieużywanych wiadomości…';
+$('btLegacyRecovery').onclick=()=>{
+  if(!estado?.trash?.length)return;
+  telaAtual='kosz';render(estado);
+};
+$('btRecoveryBack').onclick=()=>{
+  telaAtual='opcoes';render(estado);
+};
+async function restoreLegacy(){
+  if(trashBusy||!trashSelected.size)return;
+  if(estado?.mounted){toast('Najpierw odmontuj dysk po zakończeniu transferów.',true);return;}
+  const ids=[...trashSelected];
+  trashBusy=true;drawTrash();$('trashStatus').textContent='Przywracanie danych…';
   try{
-    const r=await api[restore?'restoreTrashMany':'purgeTrashMany'](ids);
+    const r=await api.restoreTrashMany(ids);
     if(!r.ok){$('trashStatus').textContent=r.error;toast(r.error,true);return;}
-    const v=r.data;
-    const message=restore?'Przywrócono '+v.length+' elementów. Odśwież katalog dysku.':('Usunięto z kosza '+v.elements+' elementów; wiadomości usunięte: '+v.deleted+(v.errors?'. Niektóre wiadomości mogą pozostać w Telegramie.':'.'));
-    $('trashStatus').textContent=message;toast(message,!!v?.errors);for(const id of ids)trashSelected.delete(id);
+    const message='Przywrócono '+r.data.length+' elementów. Zamontuj dysk ponownie.';
+    $('trashStatus').textContent=message;toast(message);for(const id of ids)trashSelected.delete(id);
     $('trashDetails').classList.add('oculto');
   }catch(e){$('trashStatus').textContent=e.message;toast(e.message,true);}
   finally{trashBusy=false;drawTrash();}
 }
-$('trashRestore').onclick=()=>trashAction(true,false);
-$('trashDelete').onclick=()=>trashAction(false,false);
-$('trashEmpty').onclick=()=>trashAction(false,true);
+$('trashRestore').onclick=restoreLegacy;
 $('btDuplicates').onclick=async()=>{const groups=await chamar($('btDuplicates'),'findDuplicates');if(groups){const format=g=>g.length?g.map((x,i)=>'Grupa '+(i+1)+':\n'+x.join('\n')).join('\n\n'):'Brak';$('duplicateResults').textContent='Identyczne odnośniki Telegrama:\n'+format(groups.confirmed)+'\n\nMożliwe duplikaty (tylko nazwa i rozmiar):\n'+format(groups.candidates);}};
 
 // ---------- eventos ----------
