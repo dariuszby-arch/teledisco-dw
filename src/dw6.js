@@ -15,10 +15,10 @@ function identity(n) {
   return JSON.stringify([n.size || 0, parts.length ? parts.map(p => [tag(p), p.size, p.cx || null]) : ['empty', n.ctime]]);
 }
 function pathKey(n) {
-  return crypto.createHash('sha256').update(JSON.stringify([String(n.path).toLowerCase(), identity(n)])).digest('hex');
+  return crypto.createHash('sha256').update(JSON.stringify([String(n.path).toLowerCase(), n.type === 'dir' ? ['dir', n.ctime || 0] : identity(n)])).digest('hex');
 }
 function record(meta, n, removed) {
-  if (n.type !== 'file') return;
+  if (!n || !['file','dir'].includes(n.type)) return;
   const d = data(meta), k = pathKey(n), old = d.paths[k];
   d.paths[k] = { at: Math.max(Date.now(), Number(old?.at || 0) + 1), removed: !!removed };
 }
@@ -27,7 +27,7 @@ function retire(meta, parts) {
   for (const p of parts || []) d.retired[tag(p)] = true;
 }
 function blocked(meta, t) { return meta.dw6?.retired?.[t] === true; }
-function pathRemoved(meta, node) { return node.type === 'file' && meta.dw6?.paths?.[pathKey(node)]?.removed === true; }
+function pathRemoved(meta, node) { return !!node && meta.dw6?.paths?.[pathKey(node)]?.removed === true; }
 function trashEntries(meta) { return Object.values(object(meta.dw6?.trash)).filter(e => e?.status === 'trash' && Array.isArray(e.nodes)); }
 function trashTags(meta, into) {
   for (const e of trashEntries(meta)) for (const n of e.nodes) if (n.type === 'file') for (const p of n.parts || []) into.add(tag(p));

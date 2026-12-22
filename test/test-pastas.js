@@ -75,7 +75,7 @@ function req(port, method, p, body, headers = {}) {
   // 2) mover arquivo para a pasta -> encaminha para o canal dela e apaga do principal
   await req(port, 'MOVE', '/solto.txt', null, { Destination: '/Fotos/solto.txt' });
   await pa.processarPendentes();
-  assert.strictEqual(tg.main.msgs.size, 0);
+  assert.strictEqual(tg.main.msgs.size, 1, 'source message retained during background relocation');
   assert.strictEqual(canalFotos.msgs.size, 4);
   assert.strictEqual((await req(port, 'GET', '/Fotos/solto.txt')).body.toString(), 'raiz');
   console.log('OK: arquivo movido para a pasta vai para o canal dela');
@@ -113,7 +113,7 @@ function req(port, method, p, body, headers = {}) {
   assert.ok(!index.get('/Meus backup de fotos/nota.pdf'));
   tg.canais.get(cel.id).title = 'Backup Celular';
   await pa.detectar();
-  assert.ok(index.get('/Backup Celular/praia.jpg'), 'pasta acompanhou o nome do canal');
+  assert.ok(index.get('/Meus backup de fotos/praia.jpg'), 'remote channel title must not change existing filesystem paths');
   console.log('OK: apagar e renomear pelo celular reflete na unidade');
 
   // 7) apagar a pasta inteira: canal e mensagens ficam; não volta sozinha; dá para trazer de volta
@@ -132,8 +132,8 @@ function req(port, method, p, body, headers = {}) {
   // 8) canal apagado no Telegram -> pasta sai da unidade
   tg.canais.delete(cel.id);
   await pa.detectar();
-  assert.ok(!index.get('/Backup Celular'));
-  console.log('OK: canal apagado no Telegram some da unidade');
+  assert.ok(index.get('/Meus backup de fotos/praia.jpg'), 'missing channel must not remove indexed files');
+  console.log('OK: missing channel preserves the folder and index');
 
   // 9) outro computador: as pastas vão junto na mesclagem
   const base = { rev: 1, nodes: [], meta: {} };

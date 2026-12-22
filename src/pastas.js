@@ -23,6 +23,7 @@ class Pastas {
     this.pendentes = new Set();
     this._criando = new Map();
     this._timer = null;
+    this._warned = new Set();
   }
 
   get index() { return this.e.index; }
@@ -61,7 +62,7 @@ class Pastas {
     const pr = (async () => {
       const antiga = this.mapa()[k];
       if (antiga && antiga.off) { // a pasta voltou: reaproveita o canal antigo
-        antiga.off = false; antiga.at = Date.now(); antiga.lastId = 0;
+        antiga.off = false; antiga.at = Date.now(); // recreating a directory does not implicitly restore old messages
         this.index.changed();
         this.log(`Folder „${baseOf(top)}” ponownie połączono z kanałem „${antiga.title}”.`);
         return antiga;
@@ -116,20 +117,22 @@ class Pastas {
   }
 
   /** Cria canais das pastas novas e move para o canal certo os arquivos que mudaram de pasta. */
-  async processarPendentes() {
+  async processarPendentes(guard = () => true) {
     const lista = [...this.pendentes];
-    this.pendentes.clear();
     for (const top of lista) {
+      if (!guard()) return;
       const node = this.index.get(top);
-      if (!node || node.type !== 'dir') continue;
+      if (!node || node.type !== 'dir') { this.pendentes.delete(top); continue; }
       const e = this.entrada(top);
       const ref = e && !e.off ? e.ref : (await this._criar(top)).ref;
-      await this.realocar(top, ref);
+      if (!guard()) return;
+      if (await this.realocar(top, ref, guard) === false) return;
+      this.pendentes.delete(top);
     }
   }
 
   /** Arquivos da pasta que estão em outro canal são encaminhados para o canal da pasta (sem reenviar). */
-  async realocar(top, ref) {
+  async realocar(top, ref, guard = () => true) {
     const grupos = new Map(); // origem -> [{node, i}]
     const walk = (k) => {
       for (const ck of this.index.children.get(k) || []) {
@@ -149,55 +152,58 @@ class Pastas {
     for (const [og, itens] of grupos) {
       const de = og === 'tdc' ? null : JSON.parse(og);
       for (let a = 0; a < itens.length; a += 100) {
+        if (!guard()) return false;
         const lote = itens.slice(a, a + 100).filter(x => this.index.get(x.n.path) === x.n && x.n.parts[x.i] === x.pt);
         if (!lote.length) continue;
         let novos;
         try { novos = await this.tg.encaminhar(de, lote.map((x) => x.pt.msgId), ref); }
         catch (x) { this.log('Nie udało się przenieść plików na kanał folderu:', x.errorMessage || x.message); continue; }
-        const antigos = [];
+        // If foreground writes began during forwarding, do not change any live reference.
+        const safe = guard();
         lote.forEach((x, j) => {
           if (!novos[j]) return;
           const velho = x.pt;
           const novo = { ...velho, msgId: novos[j], chat: ref, dono: true };
-          if (this.index.get(x.n.path) !== x.n || x.n.parts[x.i] !== velho || this.topo(x.n.path) !== top) {
+          if (!safe || this.index.get(x.n.path) !== x.n || x.n.parts[x.i] !== velho || this.topo(x.n.path) !== top) {
             // The file was moved/deleted during the network call. Never overwrite its new location.
-            dw.retire(this.index.meta, [novo]); antigos.push(novo); return;
+            dw.retire(this.index.meta, [novo]); return;
           }
           dw.record(this.index.meta, x.n, true);
-          antigos.push(velho); dw.retire(this.index.meta, [velho]);
+          dw.retire(this.index.meta, [velho]);
           x.n.parts[x.i] = novo;
           dw.record(this.index.meta, x.n, false);
           movidos++;
         });
         this.index.changed();
         this.index.saveNow(); // Never delete source messages before persisting new references.
-        await this.e.apagarOrfas(antigos);
+        // FIX12 test: retain original messages; other PCs may still reference them.
+        // Retired references suppress duplicate imports. No automatic physical deletion.
+        if (!safe) return false;
       }
     }
-    if (movidos) this.log(`Zapisano pliki (${movidos}) na kanale folderu ${top}.`);
+    if (movidos) this.log(`Zapisano pliki (${movidos}) na kanale folderu ${top}; zachowano oryginalne wiadomości.`);
+    return true;
   }
 
   // ---------- canais criados no celular ----------
-  /** Procura canais privados seus: novos viram pasta; renomeados renomeiam a pasta; apagados somem da unidade. */
-  async detectar() {
+  /** Discover new private channels without renaming or deleting existing filesystem paths. */
+  async detectar(guard = () => true) {
     const canais = await this.tg.meusCanais();
+    if (!guard()) return;
     const chats = this.index.meta.sync?.chats || {};
     const vistos = new Set();
     for (const c of canais) {
       vistos.add(String(c.id));
       const e = this.porCanal(c.id);
+      if (!guard()) return;
       if (e) {
-        if (e.off || c.title === e.title) continue;
-        const novo = '/' + nomeSeguro(c.title, 'Canal');
-        if (keyOf(novo) !== keyOf(e.path) && !this.index.get(novo) && this.index.get(e.path)) {
-          this.index.move(e.path, novo);
-          delete this.mapa()[keyOf(e.path)];
-          this.mapa()[keyOf(novo)] = e;
-          this.log(`Zmieniono nazwę kanału w Telegramie: folder ${e.path} to teraz ${novo}.`);
-          e.path = novo;
+        // Channel titles and transient API omissions are not directory operations.
+        // Keep the index path authoritative; remember the observed display title only.
+        if (!e.off && c.title !== e.title) {
+          e.title = c.title; e.at = Date.now(); this.index.changed();
+          this.log(`Nazwa kanału zmieniła się: „${c.title}”. Zachowano ścieżkę ${e.path}.`);
         }
-        e.title = c.title; e.at = Date.now();
-        this.index.changed();
+        this._warned.delete(String(c.id));
         continue;
       }
       if (chats['c' + c.id] && chats['c' + c.id].on) continue; // já vem pela aba Sincronizar (\Telegram)
@@ -205,33 +211,34 @@ class Pastas {
       const existente = this.index.get(p);
       if (existente && existente.type !== 'dir') continue;
       const ocupada = this.entrada(p);
-      if (ocupada && !ocupada.off) { p = p + ' (canal)'; if (this.index.get(p) || this.entrada(p)) continue; }
+      if (ocupada) { p = p + ' (canal)'; if (this.index.get(p) || this.entrada(p)) continue; }
       this.index.mkdirp(p, true);
       this.mapa()[keyOf(p)] = { path: this.index.get(p).path, title: c.title, ref: { type: 'channel', id: String(c.id), hash: String(c.hash) }, lastId: 0, at: Date.now() };
       this.index.changed();
       this.log(`Znaleziono kanał prywatny „${c.title}”: utworzono folder ${p} na dysku.`);
     }
-    // canais apagados no Telegram
+    // A missing/forbidden channel may be temporary. Never remove its paths automatically.
     for (const e of Object.values(this.mapa())) {
-      if (e.off || vistos.has(String(e.ref.id))) continue;
-      if (await this.tg.canalExiste(e.ref)) continue;
-      e.off = true; e.apagado = true; e.at = Date.now();
-      if (this.index.get(e.path)) this.index.remove(e.path);
-      this.index.changed();
-      this.log(`Kanał „${e.title}” usunięto w Telegramie: folder ${e.path} usunięto z dysku.`);
+      if (!guard()) return;
+      const id = String(e.ref.id);
+      if (e.off || vistos.has(id) || this._warned.has(id)) continue;
+      this._warned.add(id);
+      this.log(`Kanału „${e.title}” nie ma na liście Telegrama. Zachowano folder ${e.path} i wszystkie wpisy.`);
     }
   }
 
   /** Traz para as pastas o que foi enviado direto nos canais (pelo celular, por exemplo). */
-  async importar() {
+  async importar(guard = () => true) {
     let conhecidas = this.index.usedTags(), revision = this.index.rev;
     let total = 0;
     for (const e of Object.values(this.mapa())) {
+      if (!guard()) return total;
       if (e.off) continue;
       if (!this.index.get(e.path)) this.index.mkdirp(e.path, true);
       const ck = 'c' + e.ref.id;
       let maior = e.lastId || 0, novos = 0, menorAdiado = Infinity;
       for await (const { msg, info } of this.tg.varrerCanal(e.ref, e.lastId || 0)) {
+        if (!guard()) return total; // keep cursor for next complete scan
         maior = Math.max(maior, msg.id);
         if (revision !== this.index.rev) { conhecidas = this.index.usedTags(); revision = this.index.rev; }
         if (!info || conhecidas.has(ck + ':' + msg.id) || dw.blocked(this.index.meta, ck + ':' + msg.id)) continue;
@@ -239,7 +246,10 @@ class Pastas {
         let destino = `${e.path}/${nomeSeguro(info.name, 'arquivo_' + msg.id)}`;
         if (legenda.startsWith('🔒 ')) continue; // arquivo cifrado enviado pela unidade: só o índice sabe o nome
         if (legenda.startsWith('📁 ')) {
-          // enviado pela unidade (talvez em outro PC): espera o índice de lá; depois recupera no caminho original
+          // Only an explicit folder recovery may reconstruct paths from old captions.
+          // During normal sync the authoritative index will supply the path.
+          if (!e.recoverCaptions) continue;
+          // Explicit recovery may reconstruct a single-part file from the caption.
           if (/\(parte \d+(\/\d+)?\)$/.test(legenda)) continue;
           if (Date.now() - msg.date * 1000 < ESPERA_LEGENDA) { menorAdiado = Math.min(menorAdiado, msg.id); continue; }
           const orig = norm(legenda.slice(2).trim());
@@ -258,6 +268,8 @@ class Pastas {
         conhecidas.add(ck + ':' + msg.id); revision = this.index.rev;
         novos++; total++;
       }
+      if (!guard()) return total;
+      if (e.recoverCaptions && menorAdiado === Infinity) { delete e.recoverCaptions; this.index.changed(); }
       if (menorAdiado !== Infinity) maior = Math.max(e.lastId || 0, Math.min(maior, menorAdiado - 1));
       if (maior !== e.lastId) { e.lastId = maior; this.index.changed(); }
       if (novos) this.log(`Kanał „${e.title}”: nowe pliki (${novos}) w folderze ${e.path}.`);
@@ -301,7 +313,7 @@ class Pastas {
     if (e.apagado) throw new Error('Ten kanał został usunięty w Telegramie.');
     let p = e.path;
     if (this.index.get(p) && this.entrada(p) !== e) throw new Error(`Istnieje już inny folder ${p}. Najpierw zmień jego nazwę.`);
-    e.off = false; e.lastId = 0; e.at = Date.now();
+    e.off = false; e.lastId = 0; e.at = Date.now(); e.recoverCaptions = true;
     this.index.mkdirp(p, true);
     this.index.changed();
     return e;

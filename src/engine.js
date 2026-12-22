@@ -8,6 +8,7 @@ const dw = require('./dw6');
 const { auditIndex } = require('./index-audit');
 const { TelegramStorage } = require('./telegram');
 const { DriveServer } = require('./webdav');
+const { backgroundGuard } = require('./fix12-guard');
 const { Mounter, winfspInstalled, freeLetters, limparCacheAntigo } = require('./mount');
 const { lerChaveEmbutida } = require('./chave-api');
 const QRCode = require('qrcode');
@@ -471,6 +472,8 @@ class Engine {
     this.config.channel = { id: ch.id, hash: ch.hash, title: ch.title || this.config.channel?.title || 'Xerife TeleDisco' };
     this.saveConfig(this.config);
     await this._loadIndex(ch.created);
+    const base = this._lerBase();
+    if (this.index.rev && (!base || base.rev !== this.index.rev)) this._scheduleBackup();
     this._carregarChave();
     if (this.index.meta.cifra && !this.tg.chave) this.log('Konto zawiera zaszyfrowane pliki. Wpisz hasło w Ustawienia > Szyfrowanie, aby je otwierać na tym komputerze.');
     this.status = 'conectado';
@@ -482,7 +485,7 @@ class Engine {
 
   async _loadIndex(fresh) {
     const hasLocal = this.index.load();
-    if (hasLocal && !this.index.meta.dw6) this._localIndexBackup(true);
+    if (hasLocal) this._localIndexBackup(true);
     if (fresh) { if (!hasLocal) this.index.saveNow(); return; }
     try {
       const remoto = await this.tg.findLatestIndex(hasLocal ? this.config.lastBackupMsgId : null);
@@ -541,11 +544,21 @@ class Engine {
     return r;
   }
 
+  // FIX12: background maintenance yields to foreground filesystem writes, including
+  // directory creation and moves. An epoch detects even a write that starts and
+  // ends during a network await. The quiet period spans rclone write-back gaps.
+  _backgroundGuard(options) {
+    return backgroundGuard(this, options);
+  }
+
   /** Procura no canal um índice mais novo salvo por outro computador. */
   buscarMudancas() {
     return this._serial(async () => {
       if (!this.tg || !this.tg.peer) return false;
+      const guard = this._backgroundGuard();
+      if (!guard()) return false;
       const remoto = await this.tg.findLatestIndex(this.config.lastBackupMsgId);
+      if (!guard()) return false;
       this._ultimaBusca = Date.now();
       if (!remoto || remoto.igual) { this._emit(); return false; }
       this._aplicarRemoto(remoto);
@@ -651,25 +664,31 @@ class Engine {
 
   /** Traz para a unidade os arquivos novos das conversas marcadas. */
   sincronizar() {
+    if (!this._backgroundGuard()()) return Promise.reject(new Error('Poczekaj na zakończenie kopiowania plików.'));
     if (this._audit) return Promise.reject(new Error('Poczekaj na zakończenie kontroli indeksu.'));
     if (this._sync) return this._sync;
     this._sync = (async () => {
       try {
         await this.buscarMudancas().catch((e) => this.log('Nie udało się pobrać zmian:', e.message));
         await this.cicloPastas(true).catch((e) => this.log('Foldery:', e.errorMessage || e.message));
-        const chats = Object.values(this.index.meta.sync?.chats || {}).filter((c) => c.on);
-        if (!chats.length) { this.index.meta.sync = this.index.meta.sync || {}; this.index.meta.sync.ultimo = Date.now(); this.index.changed(); return 0; }
-        this.log(`Synchronizacja rozmów: ${chats.length}...`);
-        this._emit();
-        const n = await importarConversas(this.tg, this.index, chats, {
-          log: this.log,
-          progresso: (pr) => { this._syncProg = pr; this._emit(); },
-          cancelado: () => this._parando,
+        return await this._serial(async () => {
+          const guard = this._backgroundGuard();
+          if (!guard()) return 0;
+          const chats = Object.values(this.index.meta.sync?.chats || {}).filter((c) => c.on);
+          if (!chats.length) { this.index.meta.sync = this.index.meta.sync || {}; this.index.meta.sync.ultimo = Date.now(); this.index.changed(); return 0; }
+          this.log(`Synchronizacja rozmów: ${chats.length}...`);
+          this._emit();
+          const n = await importarConversas(this.tg, this.index, chats, {
+            log: this.log,
+            progresso: (pr) => { this._syncProg = pr; this._emit(); },
+            cancelado: () => !guard(),
+          });
+          if (!guard()) return n;
+          this.index.meta.sync.ultimo = Date.now();
+          this.index.changed();
+          this.log(`Synchronizacja zakończona: nowych plików: ${n} (folder Telegram).`);
+          return n;
         });
-        this.index.meta.sync.ultimo = Date.now();
-        this.index.changed();
-        this.log(`Synchronizacja zakończona: nowych plików: ${n} (folder Telegram).`);
-        return n;
       } catch (e) {
         this.log('Błąd synchronizacji:', e.errorMessage || e.message);
         throw e;
@@ -686,7 +705,7 @@ class Engine {
     this._inicioTimers = Date.now();
     const auto = () => {
       const prox = this._proximaSync();
-      if (prox === null || Date.now() < prox || this._sync || this._audit || !this._syncInfo().marcadas) return;
+      if (prox === null || Date.now() < prox || this._sync || this._audit || !this._syncInfo().marcadas || !this._backgroundGuard()()) return;
       this._ultimaAuto = Date.now();
       this.sincronizar().catch(() => {});
     };
@@ -701,21 +720,26 @@ class Engine {
   cicloPastas(completo) {
     return this._serial(async () => {
       if (!this.tg || !this.tg.peer) return;
+      const guard = this._backgroundGuard();
+      if (!guard()) return;
       const meta = this.index.meta;
       if (!meta.pastasMigradas) { // versões antigas: as pastas que já existiam também ganham canal
         for (const n of this.index.list('/')) if (n.type === 'dir') { const t = this.pastas.topo(n.path); if (t) this.pastas.pendentes.add(t); }
         meta.pastasMigradas = true;
         this.index.changed();
       }
-      await this.pastas.processarPendentes();
-      await this.pastas.detectar();
-      await this.pastas.importar();
+      await this.pastas.processarPendentes(guard);
+      if (!guard()) return;
+      await this.pastas.detectar(guard);
+      if (!guard()) return;
+      await this.pastas.importar(guard);
       // Automatic synchronization imports new references only. The explicit FIX4 audit verifies deletions safely.
       this._emit();
     });
   }
 
   reativarPasta(chave) {
+    if (!this._backgroundGuard()()) throw new Error('Poczekaj na zakończenie kopiowania plików.');
     const e = this.pastas.reativar(chave);
     this.log(`Folder ${e.path} przywrócono na dysku (kanał „${e.title}”).`);
     this.cicloPastas(false).catch(() => {});
@@ -740,7 +764,7 @@ class Engine {
     });
     await this.server.listen(0);
     this.log('Serwer lokalny gotowy na porcie', this.server.port);
-    this.log('Przesyłanie klasyczne: GramJS, 8 równoległych fragmentów (FIX11).');
+    this.log('FIX12: bezpieczna synchronizacja katalogów; przesyłanie GramJS, 8 równoległych fragmentów.');
   }
 
   async mount(letter) {
@@ -855,28 +879,39 @@ class Engine {
 
   _scheduleBackup() {
     clearTimeout(this._backupTimer);
-    this._backupTimer = setTimeout(() => this.backupNow().catch((e) => this.log('Błąd zapisywania kopii indeksu:', e.message)), 30000);
+    this._backupTimer = setTimeout(() => {
+      this._backupTimer = null;
+      this.backupNow().catch((e) => { this.log('Błąd zapisywania kopii indeksu:', e.message); if (!this._parando) this._scheduleBackup(); });
+    }, 30000);
   }
 
-  backupNow() {
-    if (!this.tg || !this.tg.peer || this._backingUp) return Promise.resolve();
+  backupNow({ allowStopping = false } = {}) {
+    if (!this.tg || !this.tg.peer) return Promise.resolve();
+    if (this._backingUp) { if (!this._parando) this._scheduleBackup(); return Promise.resolve(); }
     this._backingUp = true;
     return this._serial(async () => {
-      // antes de salvar, junta o que outro computador tenha mudado (para não apagar o trabalho dele)
-      try {
-        const remoto = await this.tg.findLatestIndex(this.config.lastBackupMsgId);
-        if (remoto && !remoto.igual) this._aplicarRemoto(remoto);
-      } catch (e) { this.log('Nie udało się sprawdzić indeksu kanału:', e.message); }
+      const guard = this._backgroundGuard({ allowStopping });
+      const defer = () => { if (!this._parando) this._scheduleBackup(); };
+      if (!guard()) { defer(); return false; }
+      // Do not publish a snapshot on top of an unknown/newer remote index.
+      const remoto = await this.tg.findLatestIndex(this.config.lastBackupMsgId);
+      if (!guard()) { defer(); return false; }
+      if (this.config.lastBackupMsgId && !remoto) { defer(); throw new Error('Nie można potwierdzić najnowszego indeksu Telegrama.'); }
+      if (remoto && !remoto.igual) this._aplicarRemoto(remoto);
       this._localIndexBackup();
-      const old = this.config.lastBackupMsgId;
       const json = dw.clone(this.index.toJSON());
-      const id = await this.tg.backupIndex(json);
-      clearTimeout(this._backupTimer); this._backupTimer = null;
+      const tg = this.tg;
+      const id = await tg.backupIndex(json);
+      if (this.tg !== tg) return false;
+      // Keep local changes queued if another file completed during the upload.
+      if (this.index.rev === json.rev) { clearTimeout(this._backupTimer); this._backupTimer = null; }
+      else defer();
       this.config.lastBackupMsgId = id;
       this.saveConfig(this.config);
       this._gravarBase(json);
-      if (old && old !== id) await this.tg.deleteMessages([old]).catch(() => {});
-      this.log('Indeks zapisany w Telegramie (wersja', this.index.rev + ').');
+      // Retain prior remote snapshots in this test build for non-destructive recovery.
+      this.log('Indeks zapisany w Telegramie (wersja', json.rev + ').');
+      return true;
     }).finally(() => { this._backingUp = false; });
   }
 
@@ -897,7 +932,7 @@ class Engine {
     this._pararTimers();
     this.miniaturas.parar();
     await this.mounter.unmount().catch(() => {});
-    if (this.index.rev && this._backupTimer) { clearTimeout(this._backupTimer); this._backupTimer = null; await this.backupNow().catch(() => {}); }
+    if (this.index.rev && this._backupTimer) { clearTimeout(this._backupTimer); this._backupTimer = null; await this.backupNow({allowStopping:true}).catch(() => {}); }
     try { this.index.saveNow(); } catch {}
     if (this.server) { await this.server.close(); this.server = null; }
     if (this.status === 'montado') this.status = 'conectado';
