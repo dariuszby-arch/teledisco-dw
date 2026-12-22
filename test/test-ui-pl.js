@@ -35,4 +35,10 @@ assert.match(ui, /legacyRecoveryCard'\)\.classList\.toggle\('oculto',!logado\|\|
 assert.doesNotMatch(preload, /purgeTrash/);
 assert.match(read('src/engine.js'), /requireUnmounted\(\)/);
 assert.doesNotMatch(read('src/webdav.js'), /this\.index\.trash\(/);
+// FIX10: no permanent explanatory paragraph and no extra row in the idle dashboard.
+assert.match(html, /class="index-audit-toolbar"/);
+assert.match(html, /<span class="dica oculto" id="indexAuditStatus" role="status" aria-live="polite"><\/span>/);
+assert.doesNotMatch(html, /Sprawdza własne kanały TeleDisco oraz zapisane wiadomości ujęte w indeksie/);
+assert.match(ui, /auditStatus\.classList\.toggle\('oculto', !auditText\)/);
+assert.match(read('renderer/style.css'), /#indexAuditStatus[^}]*white-space: nowrap/);
 console.log('OK: polski interfejs, identyfikatory kontrolek i brak odnośników promocyjnych');
