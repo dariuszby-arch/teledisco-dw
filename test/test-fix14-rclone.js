@@ -18,7 +18,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  const p=spawn(exe,['serve','webdav',data,'--addr=127.0.0.1:0','--config='+conf,
   '--vfs-cache-mode=full','--vfs-write-back=5s','--cache-dir='+path.join(dir,'cache'),'--log-level=NOTICE',...control.args()],
   {env:control.env(),windowsHide:true,stdio:['ignore','pipe','pipe']});
- const onData=d=>{control.observe(d);logs=(logs+d.toString()).slice(-8192);const m=/WebDav Server started on http:\/\/127\.0\.0\.1:(\d+)\//i.exec(logs);if(m)port=Number(m[1]);};
+ const onData=d=>{control.observe(d);logs=(logs+d.toString()).slice(-8192);const m=/WebDav Server started on \[?http:\/\/127\.0\.0\.1:(\d+)\//i.exec(logs);if(m)port=Number(m[1]);};
  p.stdout.on('data',onData);p.stderr.on('data',onData);p.on('exit',()=>exited=true);
  let spawnError;p.on('error',e=>{spawnError=e;exited=true;});
  try {
