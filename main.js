@@ -255,11 +255,11 @@ ipcMain.handle('instalarWinfsp', wrap(async () => {
 }));
 ipcMain.handle('abrirUnidade', wrap(() => { if (engine.mounter.letter) shell.openPath(`${engine.mounter.letter}:\\`); }));
 ipcMain.handle('letras', wrap(() => engine.refreshLetters()));
-ipcMain.handle('backup', wrap(() => engine.backupNow()));
+ipcMain.handle('backup', wrap(() => engine.backupNow({manual:true})));
 ipcMain.handle('conversas', wrap(() => engine.listarConversas()));
 ipcMain.handle('salvarSync', wrap((o) => engine.salvarSync(o)));
-ipcMain.handle('sincronizar', wrap(() => { engine.sincronizar().catch((e) => send('erro', traduz(e))); return true; }));
-ipcMain.handle('buscarMudancas', wrap(() => engine.buscarMudancas()));
+ipcMain.handle('sincronizar', wrap(() => engine.sincronizar({manual:true})));
+ipcMain.handle('buscarMudancas', wrap(() => engine.buscarMudancas({manual:true})));
 ipcMain.handle('verificarIndice', wrap(() => engine.verificarIndice()));
 ipcMain.handle('findDuplicates', wrap(() => engine.findDuplicates()));
 ipcMain.handle('restoreTrash', wrap(id => engine.restoreTrash(String(id))));

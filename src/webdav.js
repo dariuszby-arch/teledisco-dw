@@ -34,6 +34,7 @@ class DriveServer {
     this.index = index;
     this.preserveMessages = preserveMessages;
     this.uploadPaths = new Set();
+    this.indexWriteOps=0; this.indexWriteEpoch=0;
     this.ganchos = ganchos || {}; // canalPara, aoCriarPasta, aoMover, antesDeApagar (pastas = canais)
     this.storage = storage;
     this.tmpDir = tmpDir || path.join(os.tmpdir(), 'teledisco-dw11');
@@ -93,6 +94,14 @@ class DriveServer {
     const p = this._pathOf(req);
     res.setHeader('DAV', '1,2');
     res.setHeader('MS-Author-Via', 'DAV');
+    const writing = ['PUT','DELETE','MKCOL','MOVE','COPY','PROPPATCH'].includes(req.method);
+    if(writing){this.indexWriteOps++;this.indexWriteEpoch++;this.onActivity();}
+    try {
+      return await this._dispatch(req,res,p);
+    } finally {if(writing){this.indexWriteOps--;this.indexWriteEpoch++;this.onActivity();}}
+  }
+
+  async _dispatch(req,res,p) {
     switch (req.method) {
       case 'OPTIONS':
         res.writeHead(200, { Allow: 'OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, MOVE, COPY, LOCK, UNLOCK' });

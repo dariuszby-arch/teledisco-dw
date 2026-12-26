@@ -1,4 +1,5 @@
 'use strict';
+const { RcloneControl } = require('./rclone-control');
 // Monta o servidor WebDAV local como letra de unidade.
 // Modo principal: rclone + WinFsp (rápido, com cache, sem limite de tamanho).
 // Modo reserva: cliente WebDAV nativo do Windows (net use) — limite de 50 MB por arquivo.
@@ -134,14 +135,16 @@ class Mounter {
       `--config=${this._emptyConf()}`,
     ];
     this.log('Montowanie przez rclone na', `${letter}:`, comCache === false ? '(pamięć podręczna tylko zapisu)' : '(pełna pamięć podręczna na dysku)');
-    const proc = spawn(this.rclonePath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const control = new RcloneControl();
+    this.control = control;
+    const proc = spawn(this.rclonePath, [...args,...control.args()], { env: control.env(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     this.proc = proc;
     let lastErr = '';
     // Ignorujemy jedynie komunikaty informacyjne, nie błędy zapisu VFS.
     const RUIDO = /is recommended for this remote|symlinks not supported|have no hashes in common/i;
     const onData = (d) => { for (const s of d.toString().split(/\r?\n/).map((x) => x.trim()).filter(Boolean)) { if (RUIDO.test(s)) continue; lastErr = s; this.log('[rclone]', s); } };
-    proc.stdout.on('data', onData);
-    proc.stderr.on('data', onData);
+    proc.stdout.on('data', d => { control.observe(d); onData(d); });
+    proc.stderr.on('data', d => { control.observe(d); onData(d); });
     let exited = false;
     proc.on('exit', (code) => { exited = true; this.log('rclone zakończył działanie z kodem', code); if (this.proc === proc) { this.proc = null; this.mode = null; this.letter = null; if (this.onUnexpectedExit) this.onUnexpectedExit(code); } });
     for (let i = 0; i < 60; i++) {
