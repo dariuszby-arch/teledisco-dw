@@ -1,4 +1,5 @@
 'use strict';
+const { RcloneControl } = require('./rclone-control');
 // Linux: user-only FUSE mount. Never perform synchronous I/O on the mounted drive.
 const fs = require('fs');
 const fsp = fs.promises;
@@ -71,14 +72,16 @@ class Mounter {
     await fsp.writeFile(conf, '', { mode: 0o600 });
     const args = rcloneArgs({ point: this.point, port, cacheDir, conf, cacheSizeGB, comCache });
     // Authorization stays out of argv and logs. No allow-other, no root mount.
-    const env = { ...process.env, RCLONE_WEBDAV_BEARER_TOKEN: token };
-    const proc = spawn(this.rclonePath, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const control = new RcloneControl();
+    this.control = control;
+    const env = { ...control.env(), RCLONE_WEBDAV_BEARER_TOKEN: token };
+    const proc = spawn(this.rclonePath, [...args,...control.args()], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     this.proc = proc;
     let exited = false, lastErr = '';
     this.log('Montowanie przez rclone / FUSE:', this.point);
     const onData = d => { for (const raw of d.toString().split(/\r?\n/).filter(Boolean)) { const line = raw.split(token).join('[ukryto]'); lastErr = line; this.log('[rclone]', line); } };
-    proc.stdout.on('data', onData);
-    proc.stderr.on('data', onData);
+    proc.stdout.on('data', d => { control.observe(d); onData(d); });
+    proc.stderr.on('data', d => { control.observe(d); onData(d); });
     const finish = code => {
       if (exited) return;
       exited = true;

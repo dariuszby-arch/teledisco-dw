@@ -11,7 +11,7 @@ const eligible = p => p && Number.isSafeInteger(p.msgId) && p.msgId > 0 &&
   (!p.chat || p.chat.type === 'self' || (p.chat.type === 'channel' && p.dono === true && /^\d+$/.test(String(p.chat.id))));
 const groupKey = p => !p.chat ? 'tdc' : p.chat.type === 'self' ? 'self' : 'c' + p.chat.id;
 
-async function auditIndex(index, storage, { accountId, check = () => {}, progress = () => {}, delay = pause } = {}) {
+async function auditIndex(index, storage, { accountId, check = () => {}, beforeCommit = async () => {}, progress = () => {}, delay = pause } = {}) {
   const revision = index.rev;
   const snapshot = JSON.stringify(index.toJSON());
   const before = JSON.parse(snapshot);
@@ -80,6 +80,7 @@ async function auditIndex(index, storage, { accountId, check = () => {}, progres
       if (i + batchSize < ids.length) await delay(350);
     }
   }
+  await beforeCommit();
   guard();
   const stale = candidates.filter(c => c.keys.some(key => missing.has(key)));
   const result = { checkedMessages, checkedFiles: candidates.length, skippedFiles,

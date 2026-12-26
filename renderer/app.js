@@ -5,6 +5,22 @@ let estado = null;
 let telaAtual = 'unidade';
 let aba = 'qr';
 let qrPedido = false;
+const indexButtons=['btVerificarIndice','btSincronizar','btBuscar','btBackup'];
+const indexPending=new Set();
+function applyIndexProtection(){
+  const why=estado?.indexProtection?.reason || '';
+  const running=!!(estado?.indexAudit?.running || estado?.sync?.rodando || estado?.indexProtection?.backingUp);
+  for(const id of indexButtons){
+    const el=$(id);if(!el)continue;
+    if(!('idleTitle' in el.dataset))el.dataset.idleTitle=el.title;
+    el.disabled=!!(why||running||indexPending.has(el));
+    el.title=why||(running?'Trwa operacja na indeksie.':el.dataset.idleTitle);
+  }
+  for(const el of document.querySelectorAll('[data-index-folder]')){
+    el.disabled=!!(why||running||indexPending.has(el));el.title=why||(running?'Trwa operacja na indeksie.':'');
+  }
+}
+
 
 const fmt = (b) => {
   if (!b) return '0 B';
@@ -20,14 +36,14 @@ function toast(msg, erro) {
 }
 
 async function chamar(botao, fn, ...args) {
-  if (botao) botao.disabled = true;
+  if (botao) {botao.disabled = true;indexPending.add(botao);}
   const erroEl = botao && botao.closest('.cartao') ? botao.closest('.cartao').querySelector('.erro-inline') : null;
   if (erroEl) erroEl.classList.add('oculto');
   try {
     const r = await api[fn](...args);
     if (!r.ok) { toast(r.error, true); if (erroEl) { erroEl.textContent = r.error; erroEl.classList.remove('oculto'); } return null; }
     return r.data === undefined ? true : r.data;
-  } finally { if (botao) botao.disabled = false; }
+  } finally { if (botao) {indexPending.delete(botao);botao.disabled=false;} applyIndexProtection(); }
 }
 
 function mostrar(id) {
@@ -128,6 +144,7 @@ function render(s) {
   const fim = log.scrollTop + log.clientHeight >= log.scrollHeight - 10;
   log.textContent = s.log.join('\n');
   if (fim) log.scrollTop = log.scrollHeight;
+  applyIndexProtection();
 }
 
 let trashRendered = '';
@@ -419,7 +436,7 @@ function desenharPastas(lista) {
     row.querySelector('.tag').textContent = p.apagado ? 'kanał usunięty w Telegramie' : p.off ? 'poza dyskiem' : `${p.arquivos} plików · zsynchronizowano`;
     if (p.off && !p.apagado) {
       const b = document.createElement('button');
-      b.className = 'sec'; b.textContent = 'Przywróć';
+      b.className = 'sec'; b.textContent = 'Przywróć'; b.dataset.indexFolder='1';
       b.onclick = async () => { if (await chamar(b, 'reativarPasta', p.chave)) toast('Folder przywrócony na dysku. Pliki będą pojawiać się stopniowo.'); };
       row.appendChild(b);
     }
@@ -475,7 +492,7 @@ $('btVerificarIndice').onclick = () => runIndexAudit($('btVerificarIndice'));
 $('btSincronizar').onclick = async () => {
   if (conversas && !(await chamar($('btSincronizar'), 'salvarSync', { conversas: escolha() }))) return;
   if (conversas ? !conversas.some(c => c.on) : !estado?.sync?.marcadas) return runIndexAudit($('btSincronizar'));
-  if (await chamar($('btSincronizar'), 'sincronizar')) toast('Synchronizacja... pliki będą pojawiać się w folderze Telegram na dysku.');
+  if ((await chamar($('btSincronizar'), 'sincronizar')) !== null) toast('Synchronizacja zakończona.');
 };
 $('btBuscar').onclick = async () => {
   const r = await chamar($('btBuscar'), 'buscarMudancas');
