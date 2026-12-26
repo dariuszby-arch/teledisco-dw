@@ -12,7 +12,7 @@ class RcloneControl {
   env() { return {...process.env,RCLONE_RC_USER:'teledisco',RCLONE_RC_PASS:this.password,RCLONE_RC_NO_AUTH:'false'}; }
   observe(data) {
     this.tail=(this.tail+data.toString()).slice(-8192);
-    const m=/Serving remote control on http:\/\/127\.0\.0\.1:(\d+)\//.exec(this.tail);
+    const m=/Serving remote control on \[?http:\/\/127\.0\.0\.1:(\d+)\//.exec(this.tail);
     if(m && Number(m[1])>0 && Number(m[1])<=65535)this.port=Number(m[1]);
   }
   async pendingWrites() {
